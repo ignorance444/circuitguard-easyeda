@@ -1,0 +1,21 @@
+{
+  "name": "circuitguard-easyeda",
+  "version": "0.1.0",
+  "description": "CircuitGuard 电路变更审查官，面向嘉立创 EDA 工程的只读解析与变更审查",
+  "license": "MIT",
+  "type": "module",
+  "exports": "./dist/index.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.0",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.6"
+  }
+}
