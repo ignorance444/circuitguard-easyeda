@@ -1,0 +1,219 @@
+import { trackProgress, type ProgressEvent } from "../progress.ts";
+import { readdir } from "node:fs/promises";
+import { join, relative } from "node:path";
+import { archiveOpenError, createProjectCopy, isArchive } from "./projectCopy.ts";
+import type { EdaManager } from "./edaManager.ts";
+import { closeSession, formatValidate, invokeCode, LcedaCliError, openProject } from "./lcedaCli.ts";
+
+function issue(problem: unknown) {
+  const p = problem as { severity?: string; level?: string; code?: string };
+  const level = String(p?.severity ?? p?.level ?? "").toLowerCase();
+  const severity = level.startsWith("warn") ? "warning" : ["error", "fatal"].includes(level)
+    ? "error" : level === "info" ? "info" : "unknown";
+  return { severity, code: p?.code, detail: problem };
+}
+
+export async function runFormatAudit(projectDir: string) {
+  if (await isArchive(projectDir)) {
+    const copy = await createProjectCopy(projectDir);
+    try { return await auditDirectory(copy.dir); }
+    finally { await copy.cleanup(); }
+  }
+  return auditDirectory(projectDir);
+}
+
+async function auditDirectory(projectDir: string) {
+  const files: { file: string; ok: boolean; durationMs?: number; summary?: unknown; problems: ReturnType<typeof issue>[] | null }[] = [];
+  async function visit(dir: string): Promise<void> {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) await visit(path);
+      if (!entry.isFile() || !/\.(epcb2|esch2)$/i.test(entry.name)) continue;
+      let result;
+      try {
+        result = await formatValidate(path);
+      } catch (e) {
+        const response = e instanceof LcedaCliError && e.details as Awaited<ReturnType<typeof formatValidate>>;
+        if (!response || response.ok !== true || response.value?.ok !== false) throw e;
+        result = response;
+      }
+      const { ok, problems, summary } = result.value;
+      files.push({ file: relative(projectDir, path), ok, durationMs: result.durationMs,
+        summary, problems: problems?.map(issue) ?? null });
+    }
+  }
+  await visit(projectDir);
+  if (!files.length) throw new Error("工程中没有可校验的 PCB 或原理图文件。");
+  return { ok: files.every(file => file.ok), files };
+}
+
+type Check = { uuid: string; problems?: unknown[]; error?: string };
+interface Report {
+  erc: Check[];
+  sync: { ok: boolean; error?: string };
+  drc: Check;
+}
+
+// 文档来自当前会话。仅向 invoke 传入固定代码，不插入路径或工程字段。
+const editorMethods = ["dmt_EditorControl.openDocument","dmt_EditorControl.waitForDocumentReady",
+  "dmt_EditorControl.activateDocument","dmt_SelectControl.getCurrentDocumentInfo"];
+const coreMethods = [...editorMethods, "dmt_Pcb.getAllPcbsInfo","dmt_Schematic.getAllSchematicPagesInfo",
+  "sch_Drc.check","pcb_Document.importChanges","pcb_Drc.check"];
+const features = `
+function available(path) {
+  const [owner,method] = path.split(".");
+  try { return typeof eda[owner]?.[method] === "function"; } catch { return false; }
+}
+`;
+export const apiProbeCode = features + `
+return Object.fromEntries(${JSON.stringify(coreMethods)}.map(path => [path, available(path)]));
+`;
+const helpers = `
+${features}
+function requireApi(...paths) {
+  const missing = paths.filter(path => !available(path));
+  if (missing.length) throw new Error("嘉立创 EDA 缺少 API " + missing.join("、"));
+}
+async function activate(doc) {
+  requireApi(...${JSON.stringify(editorMethods)});
+  const editor = eda.dmt_EditorControl;
+  const tab = await editor.openDocument(doc.uuid);
+  if (!tab || !(await editor.waitForDocumentReady(tab))) throw new Error("文档未就绪");
+  if (!(await editor.activateDocument(tab))) throw new Error("文档激活失败");
+  await verify(doc, tab);
+  return tab;
+}
+async function verify(doc, tab) {
+  requireApi("dmt_SelectControl.getCurrentDocumentInfo");
+  const current = await eda.dmt_SelectControl.getCurrentDocumentInfo();
+  if (current?.uuid !== doc.uuid || current.tabId !== tab) throw new Error("当前文档与目标不符");
+}
+async function check(doc, run) {
+  try {
+    const problems = await run();
+    if (!Array.isArray(problems)) throw new Error("检查没有返回问题列表");
+    return {uuid:doc.uuid, problems};
+  } catch (e) { return {uuid:doc.uuid, error:String(e)}; }
+}
+`;
+const readyCode = `
+try {
+requireApi("dmt_Pcb.getAllPcbsInfo");
+let pcbs = null;
+for (let i = 0; i < 30; i++) {
+  pcbs = await eda.dmt_Pcb.getAllPcbsInfo();
+  if (Array.isArray(pcbs) && pcbs.length > 0) break;
+  await new Promise(r => setTimeout(r, 1000));
+}
+if (!Array.isArray(pcbs) || !pcbs.length || !pcbs[0]?.uuid) throw new Error("未找到 PCB，请检查副本的工程索引与文档字段");
+if (pcbs.length !== 1) throw new Error("副本含多个 PCB，目前仅支持单 PCB 的网表同步和 DRC");
+return pcbs[0].uuid;
+} catch (e) { return {error:String(e)}; }
+`;
+const ercCode = `
+const erc = [];
+try {
+requireApi("dmt_Schematic.getAllSchematicPagesInfo", "sch_Drc.check");
+const pages = await eda.dmt_Schematic.getAllSchematicPagesInfo();
+if (!Array.isArray(pages)) throw new Error("未返回原理图页列表");
+for (const page of pages) {
+  if (!page?.uuid) { erc.push({uuid:"",error:"原理图页缺少 UUID"}); continue; }
+  erc.push(await check(page, async () => {
+    await activate(page);
+    return await eda.sch_Drc.check(true, false, true);
+  }));
+}
+} catch (e) { erc.push({uuid:"",error:String(e)}); }
+return erc;
+`;
+const pcbCode = `
+requireApi("dmt_Pcb.getAllPcbsInfo");
+const pcbs = await eda.dmt_Pcb.getAllPcbsInfo();
+if (pcbs?.length !== 1 || !pcbs[0]?.uuid) throw new Error("副本 PCB 数量或标识变化");
+const pcb = pcbs[0];
+`;
+const syncCode = `
+try {
+  ${pcbCode}
+  requireApi("pcb_Document.importChanges");
+  await activate(pcb);
+  const ok = (await eda.pcb_Document.importChanges(undefined, true)) === true;
+  return ok ? {ok} : {ok,error:"网表同步未返回成功"};
+} catch (e) { return {ok:false,error:String(e)}; }
+`;
+const drcCode = `
+try {
+${pcbCode}
+return await check(pcb, async () => {
+  requireApi("pcb_Drc.check","dmt_SelectControl.getCurrentDocumentInfo");
+  const current = await eda.dmt_SelectControl.getCurrentDocumentInfo();
+  if (current?.uuid !== pcb.uuid || !current.tabId) await activate(pcb);
+  else await verify(pcb,current.tabId);
+  return await eda.pcb_Drc.check(true, true, true);
+});
+} catch (e) { return {uuid:"",error:String(e)}; }
+`;
+
+export async function runDrcOnTempCopy(projectDir: string, manager?: EdaManager, onProgress?: (event:ProgressEvent)=>void) {
+  const progress = trackProgress(onProgress);
+  progress("准备临时副本");
+  let copy: Awaited<ReturnType<typeof createProjectCopy>> | undefined;
+  let complete = false;
+  let summary = "";
+  let session: string | undefined;
+  try {
+    copy = await createProjectCopy(projectDir);
+    progress("打开无头会话","已复制独立工程");
+    try {
+      if (manager) session = await manager.openHeadless(copy.index);
+      else {
+        const {value} = await openProject(copy.index, {headless:true});
+        if (value?.headless === false) throw new Error("未获得无头副本会话。");
+        session = value?.sessionId;
+      }
+      if (!session) throw new Error("CLI 没有返回副本会话 ID。");
+    } catch (error) {
+      throw copy.archive ? archiveOpenError(error) : error;
+    }
+    const invoke = async (code:string) => (await invokeCode(session!, helpers+code,180_000)).value;
+    progress("等待 PCB 列表就绪","已获取副本会话");
+    const ready = await invoke(readyCode) as string | {error:string};
+    const uuid = typeof ready === "string" ? ready : "";
+    const blocked = typeof ready === "object" && ready?.error || "";
+    if (!uuid && !blocked) throw new Error("未确认 PCB 文档。");
+    progress("原理图 ERC",blocked || "已找到 PCB "+uuid,!!blocked);
+    const erc = await invoke(ercCode) as Check[];
+    const valid = (c:Check) => !!c?.error || (!!c?.uuid && Array.isArray(c.problems));
+    if (!Array.isArray(erc) || !erc.every(valid)) throw new Error("ERC 报告不完整。");
+    const ercIncomplete = !erc.length || erc.some(c=>c.error);
+    progress("网表同步",ercIncomplete ? erc.find(c=>c.error)?.error || "未找到原理图页" :
+      erc.length+" 页 · "+erc.reduce((n,c)=>n+(c.problems?.length ?? 0),0)+" 条问题",ercIncomplete);
+    const sync = blocked ? {ok:false,error:blocked} : await invoke(syncCode) as Report["sync"];
+    if (typeof sync?.ok !== "boolean") throw new Error("网表同步状态未知。");
+    progress("PCB DRC",sync.ok ? "同步成功" : sync.error || "同步未完成",!sync.ok);
+    const drc: Check = blocked ? {uuid,error:blocked} : await invoke(drcCode) as Check;
+    if (!valid(drc) || (!drc.error && drc.uuid!==uuid)) throw new Error("DRC 报告不完整或文档不符。");
+    complete = !drc.error;
+    summary = drc.error || drc.problems!.length+" 条问题";
+    return {erc,sync,drc};
+  } catch (error) {
+    summary = error instanceof LcedaCliError ? error.message : "阶段未完成";
+    throw error;
+  } finally {
+    progress(copy ? "清理临时副本" : null,summary || "阶段未完成",!complete);
+    try {
+      try {
+        if (session) {
+          if (manager) await manager.closeOwned(session);
+          else await closeSession(String(session), { destroy: true });
+        }
+      } finally {
+        await copy?.cleanup();
+      }
+      progress(null,"副本已清理");
+    } catch (error) {
+      progress(null,"清理未完成",true);
+      throw error;
+    }
+  }
+}

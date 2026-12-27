@@ -50,7 +50,7 @@ function startDocument(payload: unknown): EmbeddedDocument {
   return doc;
 }
 
-export function parseDocumentFile(content: string, filePath: string): ParsedDocumentFile {
+export function parseDocumentFile(content: string, filePath: string, maxRecords = Infinity): ParsedDocumentFile {
   const file: ParsedDocumentFile = {
     filePath,
     totalRecords: 0,
@@ -60,8 +60,13 @@ export function parseDocumentFile(content: string, filePath: string): ParsedDocu
     documents: [],
   };
   let records = file.preamble;
-  for (const [index, line] of content.split(/\r?\n/).entries()) {
+  // 大型归档按行扫描，避免为大量空行分配数组。
+  for (let start = 0, index = 0; start < content.length; index++) {
+    const end = content.indexOf("\n", start);
+    const line = content.slice(start, end < 0 ? content.length : end).replace(/\r$/, "");
+    start = end < 0 ? content.length : end + 1;
     if (!line.trim()) continue;
+    if (file.totalRecords >= maxRecords) throw new Error(".epro2 记录过多，请拆分工程后重试。");
     let record: ParsedRecord;
     try {
       record = parseRecordLine(line, index + 1);

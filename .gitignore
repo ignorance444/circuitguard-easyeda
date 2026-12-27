@@ -1,8 +1,12 @@
 node_modules/
 dist/
+dist-desktop/
 coverage/
 *.log
 .DS_Store
 Thumbs.db
 _refs/
 *.tsbuildinfo
+
+/CircuitGuard-Projects/
+/viewer0*.png

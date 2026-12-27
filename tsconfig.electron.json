@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "electron",
+    "outDir": "dist-desktop",
+    "resolveJsonModule": true,
+    "moduleDetection": "legacy",
+    "declaration": false,
+    "skipLibCheck": true
+  },
+  "include": ["electron/**/*.ts", "electron/package.json"]
+}

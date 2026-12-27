@@ -18,16 +18,16 @@ async function readDocuments(dir: string, extension: string): Promise<ParsedDocu
     const path = join(dir, entry.name);
     if (entry.isDirectory()) {
       files.push(...await readDocuments(path, extension));
-    } else if (entry.isFile() && entry.name.endsWith(extension)) {
+    } else if (entry.isFile() && entry.name.toLowerCase().endsWith(extension)) {
       files.push(parseDocumentFile(await readFile(path, "utf8"), path));
     }
   }
   return files;
 }
 
-export async function parseProjectDirectory(projectDir: string): Promise<ParsedProject> {
+export async function parseProjectDirectory(projectDir: string, pcbOnly = false): Promise<ParsedProject> {
   const entries = await readdir(projectDir, { withFileTypes: true });
-  const indexes = entries.filter(entry => entry.isFile() && entry.name.endsWith(".eprj3"));
+  const indexes = entries.filter(entry => entry.isFile() && /\.eprj3$/i.test(entry.name));
   if (indexes.length !== 1 || !indexes[0]) {
     throw new Error(`${projectDir} 需要一个 .eprj3 索引，实际找到 ${indexes.length} 个`);
   }
@@ -40,7 +40,9 @@ export async function parseProjectDirectory(projectDir: string): Promise<ParsedP
   return {
     indexPath,
     index,
-    schematics: hasDir("sch") ? await readDocuments(join(projectDir, "sch"), ".esch2") : [],
+    schematics: !pcbOnly && hasDir("sch") ? await readDocuments(join(projectDir, "sch"), ".esch2") : [],
     pcbs: hasDir("pcb") ? await readDocuments(join(projectDir, "pcb"), ".epcb2") : [],
   };
 }
+
+export { importProject as parseProjectSource } from "./projectImporter.ts";

@@ -31,6 +31,7 @@ export interface ProjectIndex {
 }
 
 export interface ParsedProject {
+  importLabel?: string;
   indexPath: string;
   index: ProjectIndex;
   schematics: ParsedDocumentFile[];

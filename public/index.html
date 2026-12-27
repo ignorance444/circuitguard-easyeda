@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#F7F8FA">
+<title>CircuitGuard Studio</title>
+<link rel="stylesheet" href="/styles.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<aside id="sidebar" aria-label="工程">
+  <div class="brand"><i data-icon="logo"></i>CircuitGuard</div>
+  <button id="new"><i data-icon="plus"></i>新建设计</button>
+  <button data-open><i data-icon="folder"></i>打开已有工程</button>
+  <h3>最近工程</h3>
+  <div id="recent"></div>
+  <button id="gpt" data-panel="settings"><span class="dot"></span><small id="gptStatus">本地 GPT 检测中</small></button>
+  <button id="doctor" title="点击重新检测"><span class="dot"></span>嘉立创 EDA <small id="status">检测中</small></button>
+  <button data-panel="settings"><i data-icon="gear"></i>设置</button>
+</aside>
+<main>
+  <header>
+    <button id="toggle" title="展开或收起侧栏" aria-label="展开或收起侧栏" aria-controls="sidebar"><i data-icon="left"></i></button>
+    <strong id="title">新设计</strong>
+    <button data-panel="technical" class="technical"><i data-icon="sliders"></i>技术详情</button>
+    <button id="previewToggle" aria-controls="bench"><i data-icon="right"></i>预览</button>
+  </header>
+  <div class="work"></div>
+  <div id="offline" role="status" hidden>本地服务未连接<button id="reconnect"><i data-icon="reload"></i>重新连接</button></div>
+  <section id="chat" aria-label="设计对话">
+    <div id="welcome">
+      <i data-icon="logo"></i>
+      <h1>想画一块什么电路板？</h1>
+      <p>说说你想实现的功能，或打开已有工程，我来帮你检查。</p>
+    </div>
+    <div id="messages" role="log"></div>
+  </section>
+  <div id="bottom">
+    <div id="samples" hidden><small>试试范例</small><button>GPIO 实验板</button><button>I²C 存储板</button><button>555 定时器</button></div>
+    <div id="speechHint" role="status"></div>
+    <div class="composer">
+      <textarea id="prompt" rows="2" maxlength="1000" aria-label="设计需求" placeholder="描述你的想法，或问问这块板子…"></textarea>
+      <div class="row">
+        <button data-open><i data-icon="folder"></i>打开工程</button>
+        <button id="build" hidden class="primary" title="确认当前需求并新建独立工程">生成工程</button>
+        <button id="stop" hidden>停止生成</button>
+        <button id="mic" aria-label="说话输入" aria-pressed="false" title="说话输入"><i data-icon="mic"></i></button>
+        <button id="send" aria-label="发送" title="发送（Enter）" disabled><i data-icon="send"></i></button>
+      </div>
+    </div>
+    <details id="advanced">
+      <summary><i data-icon="sliders"></i>板子规格与工艺 <small id="brief"></small></summary>
+      <form id="options"></form>
+      <p id="sizeHint" role="status"></p>
+    </details>
+  </div>
+  <aside id="preview" aria-label="电路板预览">
+    <div class="views">
+        <button data-view="hero">3D 示例</button><button data-view="sample">工艺样板</button>
+        <button class="limit" title="显示或隐藏 100×100 mm 嘉立创免费打样参考框" hidden>100²</button>
+      </div>
+    <button id="expand" aria-controls="bench">
+      <span class="row"><strong id="previewTitle">空板预览</strong>放大<i data-icon="external"></i></span>
+      <canvas id="thumb" aria-hidden="true" hidden></canvas>
+      <svg id="sampleThumb" aria-hidden="true"></svg>
+      <small id="caption"></small>
+      <small class="colorBadge" hidden>彩色丝印模式（建议白油）</small>
+    </button>
+    <div class="metrics" hidden>
+      <button class="renderEda" aria-pressed="false">实图渲染</button>
+      <button id="inventory"></button><button id="checkChip"></button><button id="simChip"></button>
+    </div>
+  </aside>
+</main>
+<dialog id="bench" aria-labelledby="benchTitle">
+  <div class="row heading">
+    <button id="treeToggle" aria-controls="tree" hidden>工程树</button><h2 id="benchTitle">PCB 工作台</h2><span id="boardName"></span>
+    <button id="closePreview" aria-label="关闭工作台">Esc <i data-icon="close"></i></button>
+  </div>
+  <div class="row toolbar">
+    
+    <div class="row" id="layerGroup">
+      <button data-group="all">全部</button><button data-group="copper">铜箔层</button><button data-group="other">非铜层</button>
+    </div>
+    <div class="row" id="copperBar" aria-label="独显铜层"></div>
+    <select id="netOnly" aria-label="只看某个网络"></select>
+    <button class="renderEda" aria-pressed="false">实图渲染</button>
+    <small class="colorBadge" hidden>彩色丝印模式（建议白油）</small>
+  </div>
+  <div id="stage">
+    <nav id="tree" aria-label="工程树" hidden></nav>
+    <div id="canvas">
+      <div class="views">
+        <button data-view="hero">3D 示例</button><button data-view="sample">工艺样板</button>
+        <button class="limit" title="显示或隐藏 100×100 mm 嘉立创免费打样参考框" hidden>100²</button>
+      </div>
+      <canvas id="pcb" role="img" aria-label="工程预览" hidden></canvas>
+      <svg id="sampleBoard" role="img" aria-label="工艺示例"></svg>
+      <div class="row" id="isolation" hidden>
+        <strong id="isolatedNet"></strong>
+        <label><input id="keepReference" type="checkbox" checked>保留板框与安装孔</label>
+        <button id="exitIsolation">退出隔离</button>
+      </div>
+      <div id="zoom"><button id="minus" aria-label="缩小">−</button><button id="fit">适配</button><button id="plus" aria-label="放大">+</button></div>
+    </div>
+    <aside id="inspector">
+      <div id="viewerTabs" class="row" hidden>
+        <button data-tab="layerPanel">图层</button><button data-tab="filterPanel">过滤</button><button data-tab="catalog">器件/网络</button>
+      </div>
+      <div id="layerPanel" hidden></div>
+      <div id="filterPanel" hidden></div>
+      <div id="catalog">
+        <input type="search" id="search" placeholder="搜索器件或网络" aria-label="搜索器件或网络">
+        <div class="row"><button id="parts">器件</button><button id="nets">网络</button></div>
+        <div id="records"></div>
+      </div>
+      <div id="details">
+        <div class="row"><strong>选中项详情</strong><button id="isolateSelected" hidden>只看此网络</button></div>
+        <p id="selection"></p>
+        <p id="processInfo"></p>
+      </div>
+    </aside>
+  </div>
+  <div class="work"></div>
+  <div class="row actions">
+    <button class="primary" id="drc" disabled><i data-icon="shield"></i>检查 DRC</button>
+    <button id="simulate" disabled>仿真预检</button>
+    <button id="download" disabled><i data-icon="download"></i>导出清单</button>
+    <button id="openEda" disabled><i data-icon="external"></i>在嘉立创 EDA 中打开</button>
+    <button data-open>打开工程</button>
+  </div>
+</dialog>
+<div id="shade" hidden></div>
+<dialog id="drawer" aria-labelledby="panelTitle">
+  <div class="row heading"><h2 id="panelTitle"></h2><button id="close" aria-label="关闭"><i data-icon="close"></i></button></div>
+  <div class="work"></div>
+  <div id="panels">
+    <section id="settings" hidden>
+      <div class="card">
+        <strong id="connection">本地 GPT 检测中</strong>
+        <label>对话方式<select id="chatMode"><option value="gpt">本地 GPT（默认）</option><option value="offline">离线规则模式</option></select></label>
+        <label>模型<input id="model" maxlength="80" placeholder="gpt-6.3-astra"></label>
+        <p>使用本机 Codex 登录态联网，将发送近期对话、工艺和工程摘要。离线模式不调用 GPT。生成工程只写入独立的 CircuitGuard-Projects 目录。</p>
+      </div>
+      <label class="row">演示范例（测试用）<input id="demo" type="checkbox" role="switch"></label>
+      <p>需求解析和工程预览可离线使用，无需 API Key。语音识别由当前环境提供，可能需要联网。</p>
+      <p>真实检查需要本机的嘉立创 EDA 专业版。检查在临时副本上运行，不改动原工程。</p>
+      <button data-panel="technical">查看技术详情</button>
+    </section>
+    <section id="open" hidden>
+      <p>填写工程文件夹、.eprj3、.epro2、.epro、.zip、.epcb2 或 .esch2 的完整路径。桌面版支持拖入。V2、ZIP 与单文档仅供只读预览。</p>
+      <div class="row" data-path="project"><input id="project" aria-label="工程路径" placeholder="工程、归档或单文档路径"><button class="primary" id="load">打开</button></div>
+      <div id="presets"></div>
+    </section>
+    <section id="preflight" hidden>
+      <p id="engine"></p>
+      <div id="findings"></div>
+      <button id="rerun">重新预检</button>
+    </section>
+    <section id="technical" hidden>
+      <div class="card">
+        <strong>已融合工具箱</strong>
+        <p>easyeda-eprj3-skill · MIT　建板与独立核验<br>pcb-skill / kicad-happy · MIT　手焊预检<br>jlcmcp · MIT　线宽、阻抗与 API 模板</p>
+        <label>计算器<select id="calcKind"><option value="traceWidth">IPC-2221 外层线宽</option><option value="impedance">微带阻抗</option><option value="widthForImpedance">反算微带线宽</option></select></label>
+        <label><span id="calcLabel">电流 A</span><input id="calcValue" type="number" value="1" min="0.001" step="any"></label>
+        <label id="dielectric" hidden>介质厚度 mil<input id="calcHeight" type="number" value="6" min="0.001" step="any"></label>
+        <button id="calculate" class="primary">计算</button><p id="calcResult" role="status"></p>
+      </div>
+      <div id="boardInfo" hidden>
+        <p id="source"></p>
+        <button id="format">校验文件格式</button>
+        <p id="formatSummary"></p>
+      </div>
+      <div id="reports"></div>
+    </section>
+    <p id="panelStatus" role="status"></p>
+  </div>
+</dialog>
+</body>
+</html>
