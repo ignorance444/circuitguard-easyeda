@@ -8,6 +8,7 @@ export interface OrderField {
   initial: string | number | Size;
   choices?: Choice[];
   brief?: boolean;
+  uiHidden?: boolean;
 }
 
 const mask = (value: string, name: string, ...palette: string[]): Choice => ({
@@ -27,16 +28,16 @@ export const pcbOrderSchema: OrderField[] = [
     {value:"tht",label:"仅直插",match:/(?:仅|纯|只用|全)直插|手焊直插/},
     {value:"smd",label:"仅贴片 SMD",match:/(?:仅|纯|只用|全)贴片|贴片|smd|smt/,note:"贴片板：0603/0805/SOIC 可细头烙铁或热风枪焊接，0201/QFN/BGA 建议使用钢网、回流焊或嘉立创 SMT 贴片。"},
   ]},
-  {key:"boardMm", label:"板框", group:base, initial:{width:70,height:45}, brief:true},
-  {key:"material",label:"板材",group:base,initial:"FR-4",choices:[{value:"FR-4",label:"FR-4",match:/fr[- ]?4/}]},
-  {key:"thicknessMm",label:"板厚",group:base,initial:1.6,choices:[0.8,1,1.2,1.6,2].map(value=>({
+  {key:"boardMm", label:"板框尺寸", group:base, initial:{width:70,height:45}, brief:true},
+  {key:"material",label:"板材",group:base,uiHidden:true,initial:"FR-4",choices:[{value:"FR-4",label:"FR-4",match:/fr[- ]?4/}]},
+  {key:"thicknessMm",label:"板厚",group:base,uiHidden:true,initial:1.6,choices:[0.8,1,1.2,1.6,2].map(value=>({
     value,label:value.toFixed(1)+" mm",extra:value!==1.6,
     match:new RegExp("(?<![\\d.])"+String(value).replace(".","\\.")+"(?:\\.0)?\\s*(?:mm|毫米)"),
   }))},
-  {key:"copperOz",label:"铜厚",group:base,initial:1,choices:[1,2].map(value=>({
+  {key:"copperOz",label:"铜厚",group:base,uiHidden:true,initial:1,choices:[1,2].map(value=>({
     value,label:value+" oz",extra:value===2,match:new RegExp("(?<![\\d.])"+value+"\\s*(?:oz|盎司)"),
   }))},
-  {key:"solderMaskColor",label:"阻焊",group:process,initial:"green",brief:true,choices:[
+  {key:"solderMaskColor",label:"阻焊",group:process,initial:"green",uiHidden:true,choices:[
     // 亮部、暗部、顶层、底层、丝印
     mask("green","绿","#197452","#074536","#65b980","#218879","#f5faeb"),
     mask("black","黑","#353941","#141820","#858789","#505c69","#f8f7ef"),
@@ -46,25 +47,25 @@ export const pcbOrderSchema: OrderField[] = [
     mask("yellow","黄","#ffe27b","#dda335","#f6c343","#b27622","#251d13"),
     mask("purple","紫","#75459a","#402163","#c48ad6","#865cb2","#fff8ff"),
   ]},
-  {key:"surfaceFinish",label:"表面处理",group:process,initial:"hasl_leadfree",brief:true,choices:[
+  {key:"surfaceFinish",label:"表面处理",group:process,initial:"hasl_leadfree",uiHidden:true,choices:[
     {value:"hasl_leaded",label:"有铅喷锡",match:/有铅喷锡/,palette:["#8896a1","#fff","#acb4bc","#616c78"]},
     {value:"hasl_leadfree",label:"无铅喷锡",match:/(?:无铅)?喷锡/,palette:["#a5b4be","#fff","#d2dce1","#687683"]},
     {value:"osp",label:"OSP",match:/osp|抗氧化/,extra:true,palette:["#a85025","#ffdbac","#e68a51","#763619"]},
     {value:"enig",label:"沉金 ENIG",match:/沉金|enig/,extra:true,palette:["#be8526","#fff5b7","#f5ce64","#985f11"]},
   ]},
-  {key:"silkscreenMode",label:"丝印",group:process,initial:"standard",brief:true,choices:[
+  {key:"silkscreenMode",label:"丝印",group:process,initial:"standard",uiHidden:true,choices:[
     {value:"standard",label:"普通丝印",match:/(?:普通|标准|单色)丝印/},
     {value:"color",label:"彩色丝印",match:/彩色?丝印/,extra:true,note:"彩色丝印模式（建议白油），通常需搭配白色阻焊。"},
   ]},
-  {key:"viaProcess",label:"过孔",group:process,initial:"tented",choices:[
+  {key:"viaProcess",label:"过孔",group:process,initial:"tented",uiHidden:true,choices:[
     {value:"tented",label:"过孔盖油",match:/过孔盖油/},
     {value:"untented",label:"过孔开窗",match:/过孔开窗/},
     {value:"plugged",label:"塞孔",match:/塞孔/,extra:true},
   ]},
-  {key:"quantity",label:"数量",group:order,initial:5,choices:[5,10,20,50].map(value=>({
+  {key:"quantity",label:"数量",group:order,uiHidden:true,initial:5,choices:[5,10,20,50].map(value=>({
     value,label:value+" 片",extra:value>5,match:new RegExp("(?<![\\d.])"+value+"\\s*(?:片|块板)"),
   }))},
-  {key:"voltage",label:"供电",group:order,initial:"auto",choices:[
+  {key:"voltage",label:"供电",group:order,uiHidden:true,initial:"auto",choices:[
     {value:"auto",label:"自动",match:/自动(?:供电|电压)|电压自动/},
     {value:3.3,label:"3.3 V",match:/(?<![\d.])3\.3\s*(?:v|伏)/},
     {value:5,label:"5 V",match:/(?<![\d.])5\s*(?:v|伏)/},
@@ -120,11 +121,13 @@ export function orderInfo(config:PcbOrder, schema = pcbOrderSchema) {
     if (choice?.note) notes.push(choice.note);
     if (choice?.extra) extra = true;
   }
-  if (Math.min(width,height)<20) notes.push("板边小于 20 mm，请核对器件及装配净空。");
-  if (Math.max(width,height)>200) notes.push("板边超过 200 mm，请核对加工尺寸。");
+  const sizeWarnings:string[] = [];
+  if (Math.min(width,height)<20) sizeWarnings.push("板边小于 20 mm，请核对装配净空。");
+  if (Math.max(width,height)>200) sizeWarnings.push("板边超过 200 mm，请核对加工尺寸。");
+  notes.push(...sizeWarnings);
   const small = Math.max(width,height)<=100;
   notes.push((small ? "尺寸在" : "尺寸超出")+"常规免费打样区间（≤100×100 mm）。"+
     (small && !extra && config.layers===2 ? "通常符合常规免费打样券条件，实际以下单页为准。" :
       "可能产生工艺附加费，请以下单页实价为准。"));
-  return {summary:summary.join(" · "),notes,selected};
+  return {summary:summary.join(" · "),notes,selected,sizeWarnings};
 }

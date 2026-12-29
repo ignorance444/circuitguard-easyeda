@@ -10,7 +10,42 @@ export const objectNames = {...categories.independent,...categories.contour};
 export function createViewer(board) {
   return {layers:new Map(board?.layers?.map(l=>[l.id,l])), counts:board?.objectCounts ?? {},
     group:"all",solo:0,focus:0,hiddenLayers:new Set(),showEmpty:false,
-    hidden:new Set(),locked:new Set(),net:"",keepReference:true};
+    hidden:new Set(),locked:new Set(),net:"",keepReference:true,silkColors:new Map()};
+}
+
+const hex=value=>typeof value==="string" && /^#[0-9a-f]{6}$/i.test(value);
+export function setSilkColor(view,id,color) {
+  if (color===undefined) view.silkColors.delete("c:"+id);
+  else if (hex(color)) view.silkColors.set("c:"+id,color);
+}
+
+export function propertyMarkup(view,component) {
+  if (!component?.properties) return '<p>点击画布上的器件，即可查看位置、丝印颜色、封装、3D 模型与关键属性。</p>';
+  const {location:l,basic:b,key:k,more:m}=component.properties;
+  const color=view.silkColors.get("c:"+component.id) ?? l.silkColor;
+  const mm=n=>Number.isFinite(n) ? n.toFixed(3) : undefined;
+  const value=v=>v===true?"是":v===false?"否":escape(v ?? "未提供");
+  const row=(label,html)=>'<div><dt>'+escape(label)+'</dt><dd>'+html+'</dd></div>';
+  const group=(title,fields,tail="")=>'<details open><summary>'+title+'</summary><dl>'+
+    fields.map(([name,v])=>row(name,value(v))).join("")+tail+'</dl></details>';
+  const silk=row("丝印颜色",'<label><input aria-label="丝印颜色" type="color" id="silkColor" '+
+    (hex(color)?'value="'+color+'"':'')+'><span>'+(hex(color)?color:"未提供")+
+    '</span></label><button id="resetSilk">重置</button>')+'<small>仅预览，原工程只读</small>';
+  let sheet="未提供";
+  try {
+    const url=new URL(m.datasheet);
+    if (url.protocol==="https:" && !url.username && !url.password && /^https:\/\//i.test(m.datasheet))
+      sheet='<a href="'+escape(url.href)+'" target="_blank" rel="noopener noreferrer">'+escape(url.host)+'</a>';
+    else if (url.protocol==="http:" && !url.username && !url.password) sheet=escape(url.href);
+  } catch { /* 缺失或非法链接 */ }
+  return '<section>'+group("所在位置",[["图层",l.layerName],["原点 X (mm)",mm(l.xMm)],["原点 Y (mm)",mm(l.yMm)],
+    ["旋转角度",Number.isFinite(l.rotation)?l.rotation+"°":undefined],["锁定",l.locked ?? "未知"]],silk)+
+    group("基础属性",[["ID",b.id],["名称",b.name],["唯一 ID",b.uniqueId],["加入 BOM",b.addIntoBom ?? "未知"],
+      ["位号",b.designator],["器件",b.deviceName],["封装",b.footprintName],["3D 模型",b.model3D]])+
+    group("关键属性",[["制造商",k.manufacturer],["制造商编号",k.manufacturerId],["供应商",k.supplier],["供应商编号",k.supplierId],["值",k.value]])+
+    group("更多属性",[],row("数据手册",sheet)+[["描述",m.description],["嘉立创库类别",m.jlcClass],["立创元件名",m.lcscPartName],
+      ["供应商封装",m.supplierFootprint],...Object.entries(m.extra ?? {}).slice(0,20)].map(([n,v])=>row(n,value(v))).join(""))+
+    '</section><button class="primary" id="editInChat">在对话中修改</button>';
 }
 
 export function setLayerView(view,group="all",solo=0) {
@@ -18,11 +53,23 @@ export function setLayerView(view,group="all",solo=0) {
   view.solo=solo;
   view.focus=0;
   if (solo) view.hiddenLayers.delete(solo);
-  else view.hiddenLayers.clear();
+  else {
+    const hideOutline=group==="copper" && view.hiddenLayers.has(11);
+    view.hiddenLayers.clear();
+    if (hideOutline) view.hiddenLayers.add(11);
+  }
+}
+
+export function copperView(view) {
+  return view.solo ? view.solo===1 || view.solo===2 || view.layers.get(view.solo)?.kind==="copper" :
+    view.group==="copper";
 }
 
 export function layerVisible(view,id,key) {
   if (view.hiddenLayers.has(id)) return false;
+  // 图层面板不传对象类型，眼睛状态也要反映铜层中的参考板框。
+  if (id===11 && (key===undefined || key==="outlines") && copperView(view))
+    return key===undefined || !view.hidden.has(key);
   const through=id===12 && (key==="pads" || key==="vias");
   if (view.solo) return id===view.solo || through;
   const copper=through || view.layers.get(id)?.kind==="copper";

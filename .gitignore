@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-desktop/
+dist-electron/
 coverage/
 *.log
 .DS_Store
@@ -10,3 +11,5 @@ _refs/
 
 /CircuitGuard-Projects/
 /viewer0*.png
+/task0*.png
+/.task0*/

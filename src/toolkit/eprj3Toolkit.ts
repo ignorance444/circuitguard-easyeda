@@ -1,12 +1,16 @@
 import { execFile } from "node:child_process";
-import { lstat, mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
-import { dirname, join, relative, resolve } from "node:path";
+import { readFile, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import type { mcuStarter } from "./mcuStarterBuilder.ts";
+import { datasheet } from "../cli/libraryLookup.ts";
+
+import { createBoardDirectory, validateGeneratedProject, type ArchiveOptions } from "./boardArchive.ts";
+export { defaultOutputRoot, validateOutputRoot } from "./boardArchive.ts";
 
 const root = fileURLToPath(new URL("../../",import.meta.url));
 const vendor = join(root,"vendor","easyeda-eprj3-skill");
-const output = join(root,"CircuitGuard-Projects");
 type Script = "intake" | "build" | "netlist" | "erc" | "drc" | "padcheck";
 
 async function run(script:Script, args:string[], signal?:AbortSignal, writable?:string) {
@@ -22,7 +26,14 @@ async function run(script:Script, args:string[], signal?:AbortSignal, writable?:
     return stdout.trim();
   } catch (err) {
     signal?.throwIfAborted();
-    const e = err as Error & {stderr?:string; stdout?:string; killed?:boolean};
+    const e = err as Error & {stderr?:string; stdout?:string; killed?:boolean; code?:number};
+    // 三个核验脚本发现设计错误时也退出 1。仅在报告确实含错误时交给上层汇总。
+    if (e.code===1 && args.includes("--json") && e.stdout && ["erc","drc","padcheck"].includes(script)) {
+      try {
+        const {errors} = JSON.parse(e.stdout);
+        if (Array.isArray(errors) ? errors.length : errors>0) return e.stdout;
+      } catch { /* 损坏的输出按执行失败报告 */ }
+    }
     throw new Error(script+".js 执行失败"+(e.killed ? "（超时或输出过大）" : "")+"\n"+
       (e.stderr || "").slice(-2000)+"\n"+(e.stdout || e.message).slice(-3000));
   }
@@ -38,12 +49,14 @@ export async function intakeCheck(file:string, signal?:AbortSignal) {
 }
 
 // 只接受声明式设计。禁用客户端库、生成器入口和自定义输出路径。
-export function parseDesign(raw:string) {
+type Starter = ReturnType<typeof mcuStarter>;
+export function parseDesign(raw:string, device?:Starter["device"], companions:Starter["device"][]=[]) {
   const d = report("design.json",raw.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi,""));
   function check(item:unknown,depth=0) {
     if (depth>30) throw new Error("设计嵌套过深。");
     if (item && typeof item==="object") {
       for (const [key,value] of Object.entries(item)) {
+        if (key==="verifiedAttributes" || key==="mountingHoles") throw new Error("器件属性须由嘉立创 CLI 核验。");
         if (/^(?:__proto__|prototype|constructor|libraryRef|libraryEntry|ic|units|auto|rules)$/i.test(key))
           throw new Error("不允许使用设计字段 "+key);
         check(key,depth+1);
@@ -55,13 +68,23 @@ export function parseDesign(raw:string) {
     }
   }
   if (!d || !Array.isArray(d.parts) || !d.parts.length || d.parts.length>200 ||
-      !d.sch?.place || !d.pcb?.place || !d.pcb.tracks?.length ||
+      !d.sch?.place || !d.pcb?.place || !Array.isArray(d.pcb.tracks) || !d.pcb.tracks.length ||
       (d.pcb.mode && d.pcb.mode!=="routed") || ![1,2].includes(d.board?.layers))
     throw new Error("需要完整的电路设计（直插/贴片/混装）、原理图布局、板框及已布线 PCB。");
   const {name,parts,board,sch,pcb,powers,nets,expect} = d;
-  const safe = {name,parts,board,sch,pcb,powers,nets,expect};
+  const safe = {name,parts,board,sch,pcb,powers,nets,expect,blocks:companions.length ? d.blocks : undefined};
   check(safe);
   for (const part of parts) {
+    // 模型只能传字符串。JSON 内的来源声明不能自行授予多脚芯片权限。
+    if (part.verifiedSource || part.symbol?.raw || /^(U|IC)\d/i.test(part.id) ||
+        part.symbol?.pins?.length>4 || part.footprint?.pads?.length>4) {
+      const source=part.id==="U1" || device?.supplierId==="C2883737" && /^J[23]$/.test(part.id)
+        ? device : companions.find(d=>d.supplierId===part.supplierId);
+      if (!device || !source || part.verifiedSource!=="lceda-cli" || part.supplierId!==source.supplierId ||
+          part.symbol?.pins?.length!==source.pinCount || part.footprint?.pads?.length!==source.padCount ||
+          part.footprint?.name!==source.footprintTitle)
+        throw new Error("芯片引脚和封装须由嘉立创 CLI 核验。");
+    }
     if (!Array.isArray(part?.footprint?.pads) || !part.footprint.pads.length ||
         !part.footprint.pads.every((p:unknown)=>{
           if (!Array.isArray(p) || !Number.isFinite(p[3]) || p[3]<=0 || !Number.isFinite(p[4]) || p[4]<=0) return false;
@@ -73,22 +96,42 @@ export function parseDesign(raw:string) {
       if (typeof key!=="string" || !/^[\w.\u4e00-\u9fff-]{1,80}$/.test(key)) throw new Error("工程或器件名称不安全。");
     }
   }
+  if (!Array.isArray(sch.wires) || !sch.wires.length || parts.some((p:{id:string;pins?:object})=>
+      !p.pins || !Object.keys(p.pins).length || !Array.isArray(sch.place[p.id]) || !Array.isArray(pcb.place[p.id])))
+    throw new Error("需要明确每个器件的引脚网络、原理图和 PCB 坐标及 sch.wires 连线。");
   return safe;
 }
 
-export async function buildProject(raw:string, signal?:AbortSignal) {
-  const design = parseDesign(raw);
+export async function buildProject(raw:string|Starter, signal?:AbortSignal, outputRoot?:string, options?:ArchiveOptions) {
+  const companions=typeof raw!=="string" && "companions" in raw ? raw.companions : [];
+  const design = typeof raw==="string" ? parseDesign(raw) : parseDesign(raw.raw,raw.device,companions);
+  // 链接只作为 DEVICE 属性写入，不能由设计 JSON 注入或用于构建路径。
+  if (typeof raw!=="string") {
+    const devices=[raw.device,...companions];
+    // 仅内部核验模板使用细间距工艺，外部 JSON 仍不接受 rules。
+    if (companions.length) design.pcb.rules={clearance:6,trackWidth:8};
+    for (const part of design.parts) {
+      const d=devices.find(d=>d.supplierId===part.supplierId);
+      if (!d) continue;
+      if (d.mountingHoles) part.footprint.mountingHoles=d.mountingHoles;
+      part.verifiedAttributes=Object.fromEntries(Object.entries({...d.attributes,
+        Manufacturer:d.manufacturer,"Manufacturer Part":d.manufacturerId,Supplier:d.supplier,
+        "Supplier Part":d.supplierId,Datasheet:datasheet(d.datasheetUrl),"3D Model Title":d.model3D,
+      }).filter(([,v])=>typeof v==="string" && v));
+    }
+  }
   if (!design.name) throw new Error("需要工程名称。");
   signal?.throwIfAborted();
-  await mkdir(output,{recursive:true});
-  if ((await lstat(output)).isSymbolicLink() || relative(output,await realpath(output)))
-    throw new Error("输出目录不能是链接。");
-  const dir = await mkdtemp(join(output,"Board-"));
+  const {dir,meta}=await createBoardDirectory(outputRoot,design,options);
   const file = join(dir,"design.json"), projectDir = join(dir,"project");
-  await writeFile(file,JSON.stringify(design,null,2),{flag:"wx"});
   try {
+    signal?.throwIfAborted();
+    await writeFile(file,JSON.stringify(design,null,2),{flag:"wx"});
+    if (typeof raw!=="string") await writeFile(join(dir,"library.json"),JSON.stringify(raw.device,null,2),{flag:"wx"});
+    if (companions.length) await writeFile(join(dir,"companions.json"),JSON.stringify(companions,null,2),{flag:"wx"});
     const log = await run("build",["--design",file,"--dir",projectDir,"--report",join(dir,"build.json")],signal,dir);
-    return {projectDir,file,log};
+    await writeFile(join(dir,"board-meta.json"),JSON.stringify(meta,null,2),{flag:"wx"});
+    return {projectDir,file,log,meta};
   } catch (e) {
     throw new Error("构建目录 "+dir+"\n"+(e as Error).message);
   }
@@ -101,11 +144,9 @@ async function verify(script:"erc"|"drc"|"padcheck",dir:string,file?:string,sign
 export const runLocalDrc = (dir:string,file?:string,signal?:AbortSignal)=>verify("drc",dir,file,signal);
 export const runLocalErc = (dir:string,file?:string,signal?:AbortSignal)=>verify("erc",dir,file,signal);
 export const runPadCheck = (dir:string,signal?:AbortSignal)=>verify("padcheck",dir,undefined,signal);
-export async function runNetlistAudit(dir:string,file?:string,signal?:AbortSignal) {
+export async function runNetlistAudit(dir:string,file?:string,signal?:AbortSignal,outputRoot?:string) {
   if (!file) return report("netlist",await run("netlist",["--dir",resolve(dir),"--json"],signal));
-  const parent = dirname(resolve(dir));
-  if (dirname(parent)!==output || relative(parent,await realpath(parent)))
-    throw new Error("网表比对报告只能写入独立生成目录。");
+  const parent=await validateGeneratedProject(dir,file,outputRoot);
   const dest = join(parent,"audit.json");
   await writeFile(dest,"",{flag:"wx"});
   await run("netlist",["--dir",resolve(dir),"--design",resolve(file),"--audit",dest],signal,parent);

@@ -296,6 +296,7 @@ function normalize(raw, file) {
       footprint: p.footprint || null,
       value: p.value === undefined ? null : String(p.value),
       name: p.name || null,
+      verifiedAttributes: p.verifiedAttributes,
       pins,
       pinDirs,
       polarity: p.polarity && typeof p.polarity === 'object' ? p.polarity : null,
@@ -357,7 +358,8 @@ function normalize(raw, file) {
   }
   d.explicitSheetAssignments = leftovers.length === 0 && d.blocks.every((b) => b.sheet !== null);
   // drop empty blocks, then reindex every part → block
-  d.blocks = d.blocks.filter((b) => b.parts.length);
+  // Keep explicitly framed notes for modules that have no fitted parts.
+  d.blocks = d.blocks.filter((b, i) => b.parts.length || (b.desc && raw.sch?.frames?.[i + 1]));
   // sheet assignment: explicit per-block wins, otherwise blocks fill pages in
   // declaration order (ceil(blocks/sheets) per page)
   for (const b of d.blocks) {

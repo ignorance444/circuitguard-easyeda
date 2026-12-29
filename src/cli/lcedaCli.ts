@@ -42,10 +42,10 @@ export function resolveCliPath(): string {
   return detectCliPath() ?? (override || defaultCli);
 }
 
-function run<T = unknown>(args: string[], timeout = 120_000, executable = resolveCliPath()): Promise<CliResult<T>> {
+function run<T = unknown>(args: string[], timeout = 120_000, executable = resolveCliPath(), signal?: AbortSignal): Promise<CliResult<T>> {
   return new Promise((resolve, reject) => {
     execFile(executable, args, {
-      shell: false, windowsHide: true, timeout, maxBuffer: 16 * 1024 * 1024,
+      shell: false, windowsHide: true, timeout, signal, maxBuffer: 16 * 1024 * 1024,
     }, (error, stdout, stderr) => {
       if (error?.code === "ENOENT") {
         return reject(new LcedaCliError("ENOENT", `找不到嘉立创 EDA CLI ${executable}，请设置 LCEDA_CLI_PATH`));
@@ -116,10 +116,10 @@ export function openProject(projectPath: string, { headless = true } = {}) {
   );
 }
 
-export function invokeCode(sessionId: string, code: string, timeoutMs?: number) {
+export function invokeCode(sessionId: string, code: string, timeoutMs?: number, signal?: AbortSignal) {
   const args = ["invoke", "--session", sessionId, "--code", code];
-  if (timeoutMs === undefined) return run(args);
-  return run([...args, "--timeout", String(timeoutMs)], timeoutMs + 15_000);
+  if (timeoutMs === undefined) return run(args, undefined, undefined, signal);
+  return run([...args, "--timeout", String(timeoutMs)], timeoutMs + 15_000, undefined, signal);
 }
 
 export function closeSession(sessionId: string, { destroy = false } = {}) {

@@ -1,6 +1,6 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron";
 import { once } from "node:events";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -9,6 +9,7 @@ import { listSessions, openProject } from "../dist/cli/lcedaCli.js";
 import { archiveOpenError, createProjectCopy, isArchive } from "../dist/cli/projectCopy.js";
 import { requireCliProject } from "../dist/parser/projectImporter.js";
 import { createAppServer, projectPath } from "../dist/server/appServer.js";
+import { defaultOutputRoot, validateOutputRoot } from "../dist/toolkit/eprj3Toolkit.js";
 
 let window: BrowserWindow | undefined;
 let shutdown: (() => Promise<void>) | undefined;
@@ -96,7 +97,29 @@ async function start() {
     webPreferences: { preload: join(__dirname, "preload.js"), contextIsolation: true,
       nodeIntegration: false, sandbox: true },
   });
-  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.webContents.on("context-menu", (_event, params) => {
+    const { isEditable, selectionText, editFlags } = params;
+    if (!isEditable && !selectionText) return;
+    const copy = { label: "复制", role: "copy" as const, enabled: editFlags.canCopy };
+    const selectAll = { label: "全选", role: "selectAll" as const, enabled: editFlags.canSelectAll };
+    Menu.buildFromTemplate(isEditable ? [
+      { label: "剪切", role: "cut", enabled: editFlags.canCut },
+      copy,
+      { label: "粘贴", role: "paste", enabled: editFlags.canPaste },
+      selectAll,
+    ] : [copy, selectAll]).popup({ window: win });
+  });
+  win.webContents.setWindowOpenHandler(({url:href}) => {
+    // 不允许子窗口。工程提供的外部地址须展示完整目标，由用户确认后才交给浏览器。
+    if (/^https:\/\//i.test(href) && URL.canParse(href)) {
+      const target=new URL(href);
+      if (!target.username && !target.password) void dialog.showMessageBox(win,{
+        type:"question",message:"在浏览器中打开外部链接？",detail:target.href,
+        buttons:["取消","打开"],defaultId:0,cancelId:0,
+      }).then(({response})=>response===1 ? shell.openExternal(target.href) : undefined).catch(console.warn);
+    }
+    return {action:"deny"};
+  });
   win.webContents.on("will-navigate", event => event.preventDefault());
   win.webContents.session.setPermissionRequestHandler((wc, permission, callback, details) => {
     if (wc !== win.webContents || permission !== "media" || details.requestingUrl !== url ||
@@ -126,6 +149,36 @@ async function start() {
       return run(arg);
     });
   };
+  const saveFile = join(data,"save-dir.json");
+  const chatFile = join(data,"chats.json");
+  function loadJson(path:string) {
+    try { return JSON.parse(readFileSync(path,"utf8")); }
+    catch { return undefined; }
+  }
+  const saved = loadJson(saveFile);
+  let saveDir = typeof saved==="string" ? saved : defaultOutputRoot;
+  handle("getSaveDir", () => saveDir);
+  handle("pickSaveDir", async () => {
+    const pick = await dialog.showOpenDialog(win,{title:"新工程保存位置",properties:["openDirectory","createDirectory"]});
+    if (pick.canceled || !pick.filePaths[0]) return null;
+    const dir = await validateOutputRoot(pick.filePaths[0]);
+    writeFileSync(saveFile,JSON.stringify(dir),"utf8");
+    return saveDir = dir;
+  });
+  handle("openProjectFolder", async input => {
+    const dir=await validateOutputRoot(input);
+    if (await projectPath(dir)!==dir) throw Error("请选择工程目录。");
+    const error=await shell.openPath(dir);
+    if (error) throw Error("无法打开工程目录。");
+  });
+  handle("getChats", () => loadJson(chatFile) ?? []);
+  handle("saveChats", chats => {
+    if (!Array.isArray(chats) || chats.length>40) throw new Error("对话记录无效。");
+    const json = JSON.stringify(chats);
+    if (Buffer.byteLength(json)>8*1024*1024) throw new Error("对话记录过大。");
+    writeFileSync(chatFile+".tmp",json,"utf8");
+    renameSync(chatFile+".tmp",chatFile);
+  });
   handle("pickProjectDir", async folder => {
     if (folder===true) {
       const pick = await dialog.showOpenDialog(win,{title:"选择 .eprj3 工程文件夹",properties:["openDirectory"]});

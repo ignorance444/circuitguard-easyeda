@@ -2,6 +2,11 @@
 const { contextBridge, ipcRenderer, webUtils }: typeof import("electron") = require("electron");
 
 interface DesktopBridge {
+  pickSaveDir(): Promise<string | null>;
+  getSaveDir(): Promise<string>;
+  openProjectFolder(dir:string): Promise<void>;
+  getChats(): Promise<unknown[]>;
+  saveChats(chats:unknown[]): Promise<void>;
   pickProjectDir(folder?:boolean): Promise<string | null>;
   getRecentProjects(): Promise<string[]>;
   addRecentProject(dir: string): Promise<string[]>;
@@ -13,6 +18,11 @@ interface DesktopBridge {
 interface Window { circuitguard?: DesktopBridge }
 
 const bridge: DesktopBridge = {
+  pickSaveDir: () => ipcRenderer.invoke("pickSaveDir"),
+  getSaveDir: () => ipcRenderer.invoke("getSaveDir"),
+  openProjectFolder: dir => ipcRenderer.invoke("openProjectFolder",dir),
+  getChats: () => ipcRenderer.invoke("getChats"),
+  saveChats: chats => ipcRenderer.invoke("saveChats",chats),
   pickProjectDir: folder => ipcRenderer.invoke("pickProjectDir",folder===true),
   getRecentProjects: () => ipcRenderer.invoke("getRecentProjects"),
   addRecentProject: dir => ipcRenderer.invoke("addRecentProject", dir),

@@ -680,7 +680,7 @@ function buildMultiPartSymbolEntry(spec, ctx) {
 function buildInlineFootprintEntry(spec, ctx) {
   const uuid = E.uuid16();
   const pads = (spec.pads || []).map((p) => (Array.isArray(p)
-    ? { num: String(p[0]), x: Number(p[1]), y: Number(p[2]), w: Number(p[3]), h: Number(p[4]), hole: p[5] === undefined ? null : Number(p[5]) }
+    ? { num: String(p[0]), x: Number(p[1]), y: Number(p[2]), w: Number(p[3]), h: Number(p[4]), hole: p[5] === undefined ? null : Number(p[5]), shape: p[6], slotLength: p[7], polygon: p[8] }
     : p));
   const box = spec.outline
     ? G.rect(spec.outline[0], spec.outline[1], spec.outline[2], spec.outline[3])
@@ -696,6 +696,7 @@ function buildInlineFootprintEntry(spec, ctx) {
     designator: spec.designator || 'U?',
     outline: [box.x1, box.y1, 'L', box.x2, box.y1, box.x2, box.y2, box.x1, box.y2, box.x1, box.y1],
     silks: [],
+    mountingHoles: spec.mountingHoles,
     pads
   });
   // buildFootprintDoc returns {lines, pads:[{num, elemId}], attrs:{Footprint:id,

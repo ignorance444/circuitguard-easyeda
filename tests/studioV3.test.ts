@@ -9,7 +9,7 @@ it("默认配置、样板区间和颜色材质来自同一份定义",()=>{
   expect(config).toMatchObject({layers:2,boardMm:{width:70,height:45},material:"FR-4",quantity:5,
     thicknessMm:1.6,copperOz:1,viaProcess:"tented",voltage:"auto"});
   const info = orderInfo(config);
-  expect(info.summary).toBe("2层 · 直插+贴片 · 70×45mm · 绿油 · 无铅喷锡 · 普通丝印");
+  expect(info.summary).toBe("2层 · 直插+贴片 · 70×45mm");
   expect(info.notes.join()).toContain("通常符合");
   for (const key of ["solderMaskColor","surfaceFinish"])
     for (const c of pcbOrderSchema.find(f=>f.key===key)!.choices!) expect(c.palette?.length).toBeGreaterThan(3);

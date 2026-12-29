@@ -4,6 +4,12 @@
 
 93c2598e19ca433f833a32ad727aaaf3543c37ac
 
+任务 037 修改 scripts/build.js 和 scripts/lib/eprj3.js，支持功能框短虚线、标题对齐与水平短线端点标签，补齐 TEXT 的 strikeout 字段。scripts/lib/design.js 保留显式指定边界和说明的未配置分区。
+
+任务 035 修改 scripts/build.js 和 scripts/lib/design.js 以写入核验后的器件属性，修改 scripts/lib/parts.js 和 scripts/lib/eprj3.js 以保留 CLI 焊盘形状。
+
+任务 036 修改 scripts/build.js 和 scripts/lib/eprj3.js 以输出排针丝印和位号位置，修改 scripts/lib/parts.js 和 scripts/lib/eprj3.js 以保留槽孔尺寸和多边形焊盘。scripts/lib/drc.js 与 scripts/padcheck.js 按槽孔方向检查孔环和间距，scripts/lib/erc.js 识别带下划线的电容位号。
+
 保留运行脚本、模板、文档、SKILL.md、包描述和许可证。scripts/lib/pcb-preamble.js 补充本机 CLI 所需的 preferenceConfig 与 display 字段。scripts/lib/eprj3.js 补全原理图 CANVAS，scripts/lib/frame-a4.js 移除无 BLOB 的图框图片引用。未集成上游测试、评估或配方库。
 
 MIT License

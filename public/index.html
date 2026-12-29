@@ -13,12 +13,30 @@
   <div class="brand"><i data-icon="logo"></i>CircuitGuard</div>
   <button id="new"><i data-icon="plus"></i>新建设计</button>
   <button data-open><i data-icon="folder"></i>打开已有工程</button>
-  <h3>最近工程</h3>
-  <div id="recent"></div>
-  <button id="gpt" data-panel="settings"><span class="dot"></span><small id="gptStatus">本地 GPT 检测中</small></button>
+  <div class="savePlace">
+    <div class="row">保存位置<button data-change-dir hidden>更改位置</button></div>
+    <span data-save-dir>CircuitGuard-Projects</span>
+  </div>
+  <div id="history">
+    <div class="row"><h3>已成板项目</h3><button id="organize">整理旧工程</button></div>
+    <div id="projects"></div>
+    <h3>最近对话</h3>
+    <div id="chats"></div>
+    <details id="archived"><summary>已归档 <small id="archiveCount"></small></summary><div id="archivedList"></div></details>
+  </div>
+  <small id="storageError" role="status"></small>
+  <button id="gpt" data-panel="settings"><span class="dot"></span><span aria-live="polite"><strong id="gptStatus">本地 GPT</strong><small id="gptDetail">检测中</small></span></button>
   <button id="doctor" title="点击重新检测"><span class="dot"></span>嘉立创 EDA <small id="status">检测中</small></button>
   <button data-panel="settings"><i data-icon="gear"></i>设置</button>
 </aside>
+<div id="chatActions" popover></div>
+<dialog id="renameChat">
+  <form method="dialog">
+    <h2>重命名</h2>
+    <input id="chatName" aria-label="显示名称" required maxlength="60" autocomplete="off">
+    <div class="row"><button value="cancel" formnovalidate>取消</button><button class="primary" value="save">保存</button></div>
+  </form>
+</dialog>
 <main>
   <header>
     <button id="toggle" title="展开或收起侧栏" aria-label="展开或收起侧栏" aria-controls="sidebar"><i data-icon="left"></i></button>
@@ -40,9 +58,14 @@
     <div id="samples" hidden><small>试试范例</small><button>GPIO 实验板</button><button>I²C 存储板</button><button>555 定时器</button></div>
     <div id="speechHint" role="status"></div>
     <div class="composer">
+      <div id="attachments" class="thumbnails"></div>
+      <input hidden id="imageFiles" type="file" accept="image/png,image/jpeg,image/webp" multiple>
       <textarea id="prompt" rows="2" maxlength="1000" aria-label="设计需求" placeholder="描述你的想法，或问问这块板子…"></textarea>
       <div class="row">
+        <button id="addImage" title="添加图片，也可粘贴或拖入（最多 4 张，每张 6 MB）"><i data-icon="photo"></i>图片</button>
         <button data-open><i data-icon="folder"></i>打开工程</button>
+        <label id="wishMode" title="开启后，发送明确的制作需求将直接生成独立工程"><input type="checkbox" role="switch" id="direct" checked><span id="modeLabel">许愿直出</span></label>
+        <label id="fineMode" title="精工使用高推理档位，关闭使用中档。建板始终执行完整审查"><input type="checkbox" role="switch" id="fine" checked>精工</label>
         <button id="build" hidden class="primary" title="确认当前需求并新建独立工程">生成工程</button>
         <button id="stop" hidden>停止生成</button>
         <button id="mic" aria-label="说话输入" aria-pressed="false" title="说话输入"><i data-icon="mic"></i></button>
@@ -73,6 +96,7 @@
     </div>
   </aside>
 </main>
+<dialog id="lightbox" aria-label="图片预览"><button aria-label="关闭大图">关闭</button><img alt="附件大图"></dialog>
 <dialog id="bench" aria-labelledby="benchTitle">
   <div class="row heading">
     <button id="treeToggle" aria-controls="tree" hidden>工程树</button><h2 id="benchTitle">PCB 工作台</h2><span id="boardName"></span>
@@ -106,8 +130,11 @@
     </div>
     <aside id="inspector">
       <div id="viewerTabs" class="row" hidden>
-        <button data-tab="layerPanel">图层</button><button data-tab="filterPanel">过滤</button><button data-tab="catalog">器件/网络</button>
+        <button data-tab="layerPanel">图层</button><button data-tab="filterPanel">过滤</button><button data-tab="catalog">器件/网络</button><button data-tab="propertyPanel">属性</button>
+        <button id="reviewTab" data-tab="reviewPanel" hidden>检查</button>
       </div>
+      <div id="reviewPanel" hidden></div>
+      <div id="propertyPanel" class="prop-panel" hidden></div>
       <div id="layerPanel" hidden></div>
       <div id="filterPanel" hidden></div>
       <div id="catalog">
@@ -124,7 +151,7 @@
   </div>
   <div class="work"></div>
   <div class="row actions">
-    <button class="primary" id="drc" disabled><i data-icon="shield"></i>检查 DRC</button>
+    <button class="primary" id="drc" disabled><i data-icon="shield"></i>重新检查 DRC</button>
     <button id="simulate" disabled>仿真预检</button>
     <button id="download" disabled><i data-icon="download"></i>导出清单</button>
     <button id="openEda" disabled><i data-icon="external"></i>在嘉立创 EDA 中打开</button>
@@ -138,12 +165,18 @@
   <div id="panels">
     <section id="settings" hidden>
       <div class="card">
+        <strong>新工程保存位置</strong>
+        <p data-save-dir>CircuitGuard-Projects</p>
+        <button data-change-dir hidden>更改位置</button>
+      </div>
+      <div class="card">
         <strong id="connection">本地 GPT 检测中</strong>
         <label>对话方式<select id="chatMode"><option value="gpt">本地 GPT（默认）</option><option value="offline">离线规则模式</option></select></label>
         <label>模型<input id="model" maxlength="80" placeholder="gpt-6.3-astra"></label>
-        <p>使用本机 Codex 登录态联网，将发送近期对话、工艺和工程摘要。离线模式不调用 GPT。生成工程只写入独立的 CircuitGuard-Projects 目录。</p>
+        <p>使用本机 Codex 登录态联网，将发送近期对话、工艺和工程摘要。离线模式不调用 GPT。最近 20 条对话保存在本机。</p>
       </div>
       <label class="row">演示范例（测试用）<input id="demo" type="checkbox" role="switch"></label>
+      <label class="row">打开工程后自动检查 DRC<input id="autoDrc" type="checkbox" role="switch" checked></label>
       <p>需求解析和工程预览可离线使用，无需 API Key。语音识别由当前环境提供，可能需要联网。</p>
       <p>真实检查需要本机的嘉立创 EDA 专业版。检查在临时副本上运行，不改动原工程。</p>
       <button data-panel="technical">查看技术详情</button>

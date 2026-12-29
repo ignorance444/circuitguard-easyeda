@@ -185,7 +185,10 @@ it("多层板预览不展开多页原理图，保留全部器件",async()=>{
 
 it("编辑器缺失 ERC 和同步接口时仍执行 DRC，缺少 PCB 列表仍检查 ERC",async()=>{
   const path = await archive(zip(files));
-  vi.spyOn(cli,"openProject").mockResolvedValue({ok:true,value:{sessionId:"mine"}});
+  const open = vi.spyOn(cli,"openProject").mockResolvedValue({ok:true,value:{sessionId:"mine"}});
+  vi.spyOn(cli,"listSessions").mockImplementation(async()=>({ok:true,value:[{
+    sessionId:"mine",origin:"cli",headless:true,status:"alive",path:open.mock.lastCall![0],
+  }]}));
   const close = vi.spyOn(cli,"closeSession").mockResolvedValue({ok:true,value:true});
   const eda:Record<string,unknown> = {
     dmt_Pcb:{getAllPcbsInfo:()=>[{uuid:"a"}]},

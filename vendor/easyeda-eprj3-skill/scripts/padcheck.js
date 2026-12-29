@@ -318,7 +318,7 @@ for (const c of comps) {
     pad.bbox = bbox(pad.poly);
     pads.push(pad);
     const hp = holePolygon({ cx, cy, hole: p.hole, holeOffsetX: p.holeOffsetX, holeOffsetY: p.holeOffsetY,
-      defaultPad: p.defaultPad, angle: c.angle + (p.padAngle || 0) });
+      defaultPad: p.defaultPad, angle: c.angle + (p.padAngle || 0) + (p.hole?.holeType === 'SLOT' ? p.relativeAngle || 0 : 0) });
     if (hp) {
       const h = { owner: d, ref: d + '.' + p.num, num: String(p.num), net, kind: 'hole', component: d,
         poly: hp, bbox: bbox(hp), cx, cy };

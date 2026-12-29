@@ -1,5 +1,6 @@
-import { defaultModel, detectCodex } from "../agent/codexBridge.ts";
+import { codexStatus, validateImages, chatEffort } from "../agent/codexBridge.ts";
 import { studioChat } from "../agent/studioChat.ts";
+import { scanArchive, archiveLegacy } from "../toolkit/boardArchive.ts";
 import { calcTraceWidth, calcImpedance, calcWidthForImpedance, type TraceWidthParams, type ImpedanceParams, type WidthForImpedanceParams } from "../toolkit/pcbCalculators.ts";
 import { runPreflight } from "../sim/electricalPreflight.ts";
 import { trackProgress, type ProgressEvent } from "../progress.ts";
@@ -10,15 +11,17 @@ import { projectPath, requireCliProject } from "../parser/projectImporter.ts";
 export { projectPath };
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { LcedaCliError } from "../cli/lcedaCli.ts";
+import { detectChipQueries, lookupDevicesViaCli } from "../cli/libraryLookup.ts";
 import { enrichDoctorStatus, type EdaManager } from "../cli/edaManager.ts";
-import { runDrcOnTempCopy, runFormatAudit } from "../cli/drcRunner.ts";
+import { runDrcOnTempCopy, runFormatAudit, type ExpectedBoard } from "../cli/drcRunner.ts";
 import { renderEda } from "../cli/renderEda.ts";
 import { semanticDiff, type Locks } from "../diff/semanticDiff.ts";
 import { inspectProject, inspectSchematic } from "../semantic/inspectBoard.ts";
 import { parseWish } from "../wish/wishParser.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const assets = new Map([["/", "index.html"], ["/index.html", "index.html"], ["/styles.css", "styles.css"], ["/app.js", "app.js"], ["/markdown.js", "markdown.js"], ["/viewer.js", "viewer.js"], ["/canvas.js", "canvas.js"]]);
+const assets = new Map([["/", "index.html"], ["/index.html", "index.html"], ["/styles.css", "styles.css"], ["/app.js", "app.js"], ["/studioStatus.js","studioStatus.js"], ["/projectChecks.js", "projectChecks.js"], ["/markdown.js", "markdown.js"], ["/viewer.js", "viewer.js"], ["/canvas.js", "canvas.js"]]);
+assets.set("/chatHistory.js","chatHistory.js");
 const examples = [
   { name: "LaserTimer-555-V1", projectDir: resolve(root, "../LaserTimer-555-V1/project") },
   { name: "V5-Poured", projectDir: resolve(root, "../video-shoot/LaserTimer-555-V5-Poured/project") },
@@ -29,15 +32,23 @@ function object(data: unknown): Record<string, unknown> {
   return data as Record<string, unknown>;
 }
 
-async function body(req: IncomingMessage) {
+async function body(req: IncomingMessage, chat:boolean) {
   if (req.headers["content-type"]?.split(";")[0] !== "application/json") throw new Error("请使用 JSON 请求。");
   const chunks: Buffer[] = [];
   let size = 0;
+  const limit=65536+(chat?32*1024*1024:0);
   for await (const chunk of req) {
-    if ((size += chunk.length) > 65536) throw new Error("请求超过 64 KB。");
+    if ((size += chunk.length) > limit) throw new Error("请求超过大小限制。");
     chunks.push(chunk);
   }
-  return object(JSON.parse(Buffer.concat(chunks).toString()));
+  const data=object(JSON.parse(Buffer.concat(chunks).toString()));
+  if (chat) {
+    const {images,...rest}=data;
+    validateImages(images);
+    chatEffort(data.effort);
+    if (Buffer.byteLength(JSON.stringify(rest))>65536) throw Error("非图片内容超过 64 KB。");
+  }
+  return data;
 }
 
 function locks(value: unknown): Locks {
@@ -56,8 +67,32 @@ function csvCell(value: string) {
 }
 
 export function createAppServer(manager?: EdaManager) {
+  const lookups = new Set<ReturnType<typeof lookupDevicesViaCli>>();
+  const lookupLibrary:typeof lookupDevicesViaCli = async (queries,options) => {
+    const task = lookupDevicesViaCli(queries,options);
+    lookups.add(task);
+    try { return await task; }
+    finally { lookups.delete(task); }
+  };
   let lastCheck: {dir:string;summary:string} | undefined;
   let checking: Promise<unknown> | undefined;
+  async function checkCopy(input:unknown, emit:(event:ProgressEvent)=>void, signal?:AbortSignal, expected?:ExpectedBoard) {
+    // 建板与手动检查、3D 渲染共用副本锁。排队期间取消的生成请求不再打开会话。
+    while (checking) await checking.catch(()=>{});
+    signal?.throwIfAborted();
+    const task = requireCliProject(input).then(async dir => {
+      signal?.throwIfAborted();
+      lastCheck = undefined;
+      const report = await runDrcOnTempCopy(dir, manager, emit,expected);
+      if (!signal?.aborted) lastCheck = {dir,summary:"上次副本检查 ERC "+
+        (report.erc.length && report.erc.every(c=>!c.error) ? report.erc.reduce((n,c)=>n+c.problems!.length,0) : "未完成")+
+        "，同步"+(report.sync.ok?"成功":"失败")+"，DRC "+(report.drc.problems?.length ?? "未完成")};
+      return report;
+    });
+    checking = task;
+    try { return await task; }
+    finally { checking = undefined; }
+  }
   const server = createServer(async (req, res) => {
     res.setHeader("Content-Type", "application/json; charset=utf-8");
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -94,12 +129,10 @@ export function createAppServer(manager?: EdaManager) {
           res.setHeader("Content-Type","image/png");
           return res.end(png);
         }
-        if (path === "/api/chat/status") {
-          const cli = await detectCodex();
-          return json({available:!!cli,version:cli?.version,model:defaultModel});
-        }
-        if (path === "/pcbOrderSchema.js") {
-          const js = await readFile(join(root,"dist/config/pcbOrderSchema.js"));
+        if (path === "/api/projects/archive") return json(await scanArchive(url.searchParams.get("outputRoot") ?? undefined));
+        if (path === "/api/chat/status") return json(await codexStatus());
+        if (path === "/pcbOrderSchema.js" || path === "/config/pcbOrderSchema.js" || path === "/wish/wishParser.js") {
+          const js = await readFile(join(root,path === "/wish/wishParser.js" ? "dist/wish/wishParser.js" : "dist/config/pcbOrderSchema.js"));
           res.setHeader("Content-Type","text/javascript; charset=utf-8");
           return res.end(js);
         }
@@ -135,7 +168,11 @@ export function createAppServer(manager?: EdaManager) {
         }
       }
       if (req.method === "POST") {
-        const data = await body(req);
+        const data = await body(req,path==="/api/chat/stream" || path==="/api/project/build-from-wish");
+        if (path === "/api/projects/archive-legacy") {
+          if (checking) return json({error:"副本检查正在进行，请稍后再整理。"},409);
+          return json(await archiveLegacy(data.outputRoot,data.projectDir));
+        }
         if (["/api/chat/stream","/api/project/build-from-wish","/api/wish/plan-stream","/api/project/simulate-stream","/api/project/drc-stream"].includes(path)) {
           streaming = true;
           res.setHeader("Content-Type","text/event-stream; charset=utf-8");
@@ -150,14 +187,28 @@ export function createAppServer(manager?: EdaManager) {
             default: throw new Error("未知计算类型。");
           }
         }
+        if (path === "/api/cli/library-lookup") {
+          const {queries,text,limit=3} = data;
+          if (typeof limit!=="number" || !Number.isInteger(limit) || limit<1 || limit>5)
+            throw new Error("每词候选数量须为 1 至 5 的整数。");
+          if (text!==undefined && (typeof text!=="string" || !text.trim() || text.length>1000))
+            throw new Error("需求文本须为 1 至 1000 个字符。");
+          if (queries!==undefined && (!Array.isArray(queries) || !queries.length || queries.length>3 ||
+            queries.some(q=>typeof q!=="string" || !q.trim() || q.length>80 || /[\p{Cc}\p{Cf}\p{Extended_Pictographic}]/u.test(q))))
+            throw new Error("请提供 1 至 3 个有效检索词，每个不超过 80 个字符。");
+          const words = queries ?? detectChipQueries(text ?? "");
+          if (!words.length) throw new Error("请提供芯片型号或立创 C 编号。");
+          const controller = new AbortController();
+          res.once("close",()=>controller.abort());
+          return json(await lookupLibrary(words,{limit,signal:controller.signal}));
+        }
         if (path === "/api/chat/stream" || path === "/api/project/build-from-wish") {
           const controller = new AbortController();
           res.once("close",()=>controller.abort());
-          const start = Date.now();
-          const timer = setInterval(()=>send("elapsed",{durationMs:Date.now()-start}),2000);
-          try {
-            return json(await studioChat(data,path.endsWith("build-from-wish"),controller.signal,progress,lastCheck));
-          } finally { clearInterval(timer); }
+          // 对话只推送当前工作和独立的模型状态，副本内部记录留在最终报告。
+          const stage = (step:string|null) => { if (step) send("progress",{step,status:"start"}); };
+          return json(await studioChat(data,path.endsWith("build-from-wish"),controller.signal,stage,lastCheck,
+            (dir,expected)=>checkCopy(dir,()=>{},controller.signal,expected),state=>send("ai",state),lookupLibrary));
         }
         if (path === "/api/wish/parse" || path === "/api/wish/plan-stream") {
           if (typeof data.text !== "string") throw new Error("请填写中文需求。");
@@ -198,17 +249,10 @@ export function createAppServer(manager?: EdaManager) {
           finally { checking = undefined; }
         }
         if (path === "/api/project/drc-copy" || path === "/api/project/drc-stream") {
-          if (checking) return json({ error: "副本检查正在进行，请稍后再试。" }, 409);
-          checking = requireCliProject(data.projectDir).then(async dir => {
-            lastCheck = undefined;
-            const report = await runDrcOnTempCopy(dir, manager, emit);
-            lastCheck = {dir,summary:"上次副本检查 ERC "+
-              (report.erc.length && report.erc.every(c=>!c.error) ? report.erc.reduce((n,c)=>n+c.problems!.length,0) : "未完成")+
-              "，同步"+(report.sync.ok?"成功":"失败")+"，DRC "+(report.drc.problems?.length ?? "未完成")};
-            return report;
-          });
-          try { return json(await checking); }
-          finally { checking = undefined; }
+          if (checking && data.automatic!==true) return json({ error: "副本检查正在进行，请稍后再试。" }, 409);
+          const controller = new AbortController();
+          res.once("close",()=>controller.abort());
+          return json(await checkCopy(data.projectDir,emit,controller.signal));
         }
       }
       json({ error: "找不到请求的资源。" }, 404);
@@ -220,7 +264,7 @@ export function createAppServer(manager?: EdaManager) {
     }
   });
   // 关闭窗口会断开 HTTP 连接，但后台的检查仍需完成 finally 清理。
-  return Object.assign(server, { waitForCheck: () => checking?.catch(() => {}) });
+  return Object.assign(server, { waitForCheck: () => Promise.allSettled([checking,...lookups]) });
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

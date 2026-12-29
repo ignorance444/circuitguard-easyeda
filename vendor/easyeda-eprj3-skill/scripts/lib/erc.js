@@ -224,7 +224,7 @@ function runErc(dir, opts) {
     for (const n of nl.nets) {
       if (!/^(VCC|VDD|VDDA|VBAT|VBUS|VIN|VOUT|AVDD|3V3|5V|1V8|2V5|\+5V|\+3V3)$/i.test(n.name)) continue;
       const users = n.pins.filter((p) => p.ref !== '?').map((p) => p.ref);
-      const hasCap = users.some((r) => /^C\d/.test(r));
+      const hasCap = users.some((r) => /^C[\d_]/.test(r));
       const ics = users.filter((r) => /^(U|IC)\d/.test(r));
       if (ics.length && !hasCap) {
         warnings.push({
@@ -235,7 +235,7 @@ function runErc(dir, opts) {
           fix: `add a 100nF capacitor from "${n.name}" to ground — or run: node scripts/autofix.js --design <file> (adds them automatically)`
         });
       }
-      users.filter((r) => /^C\d/.test(r)).forEach((r) => capRefs.add(r));
+      users.filter((r) => /^C[\d_]/.test(r)).forEach((r) => capRefs.add(r));
     }
 
     sheetSummaries.push({

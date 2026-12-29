@@ -704,6 +704,14 @@ function buildFootprintDoc(spec) {
   let z = 0;
   const zIndex = () => ++z;
 
+  // CircuitGuard: preserve non-plated locating holes from the verified footprint.
+  for (const [x, y, radius] of spec.mountingHoles || []) {
+    b.addElem('FILL', {
+      groupId: 0, netName: '', layerId: 12, width: 0.2, fillStyle: 'SOLID',
+      path: ['CIRCLE', x, y, radius], locked: false, zIndex: zIndex(),
+      isBridgingCopper: false, networkList: [], refs: []
+    });
+  }
   if (spec.outline) {
     b.addElem('POLY', {
       groupId: 0, netName: '', layerId: 48, width: 2,
@@ -726,17 +734,19 @@ function buildFootprintDoc(spec) {
     // every downstream consumer (DRC) falls back to a 20 mil pad.
     const width = p.width === undefined ? p.w : p.width;
     const height = p.height === undefined ? p.h : p.height;
-    const hole = p.hole ? { holeType: 'ROUND', width: p.hole, height: p.hole } : null;
+    const hole = p.slotLength ? { holeType: 'SLOT', width: p.slotLength, height: p.hole }
+      : p.hole ? { holeType: 'ROUND', width: p.hole, height: p.hole } : null;
     const elemId = b.addElem('PAD', {
       groupId: 0, netName: '', layerId: hole ? 12 : 1,
       num: p.num, centerX: p.x, centerY: p.y, padAngle: 0,
       hole,
-      defaultPad: hole
+      defaultPad: p.shape === 'POLYGON' && p.polygon ? { padType: 'POLYGON', path: p.polygon, width, height }
+        : ['OVAL', 'RECT', 'ELLIPSE'].includes(p.shape) ? { padType: p.shape, width, height } : hole
         ? { padType: 'ELLIPSE', width, height }
         : { padType: 'RECT', width, height, radius: 0 },
       specialPad: [],
       padOffsetX: p.offsetX || 0, padOffsetY: p.offsetY || 0,
-      relativeAngle: 90, plated: true, padType: 'NORMAL',
+      relativeAngle: p.slotLength && width > height ? 0 : 90, plated: true, padType: 'NORMAL',
       topSolderExpansion: null, bottomSolderExpansion: null,
       topPasteExpansion: null, bottomPasteExpansion: null,
       locked: false, zIndex: zIndex(),
@@ -1243,7 +1253,7 @@ function wireBlock(v) {
   // A multi-segment wire keeps the name at its last segment's midpoint.
   if (v.segs.length === 1 && !vertical && last.startX !== last.endX) {
     const leftward = last.endX < last.startX;
-    midX = last.endX + (leftward ? -3 : 3);
+    midX = v.labelAtEnd ? last.endX : last.endX + (leftward ? -3 : 3);
     midY = last.endY;
     netAlign = leftward ? 'RIGHT_MIDDLE' : 'LEFT_MIDDLE';
   }
@@ -1302,7 +1312,7 @@ function schTextLine(v) {
     rotation: v.rotation !== undefined ? v.rotation : 0,
     color: null, fontFamily: null,
     fontSize: v.fontSize !== undefined ? v.fontSize : null,
-    fontWeight: null, italic: null, underline: null,
+    fontWeight: null, italic: null, underline: null, strikeout: false,
     align: v.align !== undefined ? v.align : null,
     value: v.value,
     fillColor: null,
@@ -1325,7 +1335,7 @@ function schRectLine(v) {
     radiusY: v.radiusY !== undefined ? v.radiusY : 0,
     rotation: v.rotation !== undefined ? v.rotation : 0,
     yAxisDirection: 'up',
-    ...SCH_STROKE
+    ...SCH_STROKE, strokeStyle: v.dashed ? 'SHORT_DASH' : SCH_STROKE.strokeStyle
   });
 }
 
@@ -1428,6 +1438,7 @@ function pcbComponentBlock(v) {
   }), v.compId + v.attrFootprint);
   line('ATTR', pcbAttr({
     x: v.x, y: v.y, key: 'Designator', value: v.refdes,
+    ...(v.refPosition ? { x: v.refPosition[0], y: v.refPosition[1], origin: 'CENTER_MIDDLE', angle: 0, fontSize: 30 } : {}),
     valueVisible: true, zIndex: v.zIndexDesignator
   }), v.compId + v.attrDesignator);
   line('ATTR', pcbAttr({

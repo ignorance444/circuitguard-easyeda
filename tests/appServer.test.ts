@@ -11,12 +11,17 @@ vi.mock("../src/cli/lcedaCli.ts", async importOriginal => ({
   ...await importOriginal<typeof cli>(),
   detectCliPath: vi.fn(() => "test-cli.exe"),
   readHelp: vi.fn(async () => "  doctor\n"),
-  doctor: vi.fn(), formatValidate: vi.fn(), openProject: vi.fn(), invokeCode: vi.fn(), closeSession: vi.fn(),
+  doctor: vi.fn(), formatValidate: vi.fn(), openProject: vi.fn(), invokeCode: vi.fn(), closeSession: vi.fn(), listSessions: vi.fn(),
 }));
 
 const server = createAppServer();
 let url: string, parentDir: string, projectDir: string;
 beforeAll(async () => {
+  vi.mocked(cli.listSessions).mockImplementation(async ()=>{
+    const open = vi.mocked(cli.openProject).mock;
+    const {value} = await open.results.at(-1)!.value;
+    return {ok:true,value:[{sessionId:value.sessionId,origin:"cli",headless:true,status:"alive",path:open.lastCall![0]}]};
+  });
   parentDir = await mkdtemp(join(tmpdir(),"cg-api-"));
   projectDir = join(parentDir,"project");
   await mkdir(projectDir);
@@ -112,6 +117,17 @@ it("保留内层格式校验失败的分级问题", async () => {
   });
 });
 
+it("自动检查拒绝可见会话，不调用编辑器也不销毁窗口",async()=>{
+  vi.mocked(cli.openProject).mockResolvedValueOnce({ok:true,value:{sessionId:"visible"}});
+  const visible={sessionId:"visible",headless:false,origin:"user",path:projectDir,status:"alive"};
+  vi.mocked(cli.listSessions).mockResolvedValueOnce({ok:true,value:[visible]})
+    .mockResolvedValueOnce({ok:true,value:[visible]});
+  const response=await post("project/drc-copy",{projectDir,automatic:true});
+  expect((await response.json()).error).toContain("未确认独立无头副本会话");
+  expect(cli.invokeCode).not.toHaveBeenCalled();
+  expect(cli.closeSession).not.toHaveBeenCalled();
+});
+
 it("invoke 异常仍销毁会话并删除独立临时副本", async () => {
   let copied = "";
   vi.mocked(cli.openProject).mockImplementationOnce(async (path,options) => {
@@ -138,11 +154,11 @@ async function events(path:string,data:unknown) {
   });
 }
 
-it("工艺规划 SSE 分步报告真实命中、耗时和兼容结果",async()=>{
+it("工艺规划 SSE 只报告一次结果，保留真实命中、耗时和兼容结果",async()=>{
   const data = {text:"能不能用彩色丝印"};
   const frames = await events("wish/plan",data);
   const done = frames.filter(f=>f.data.status==="done");
-  expect(done).toHaveLength(4);
+  expect(done).toHaveLength(1);
   expect(done[0]!.data.summary).toContain("彩色丝印");
   expect(done.every(f=>Number.isFinite(f.data.durationMs) && f.data.durationMs>=0)).toBe(true);
   expect(frames.at(-1)).toEqual({event:"result",data:await (await post("wish/parse",data)).json()});

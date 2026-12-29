@@ -3,7 +3,7 @@ import { readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { archiveOpenError, createProjectCopy, isArchive } from "./projectCopy.ts";
 import type { EdaManager } from "./edaManager.ts";
-import { closeSession, formatValidate, invokeCode, LcedaCliError, openProject } from "./lcedaCli.ts";
+import { closeSession, formatValidate, invokeCode, LcedaCliError, listSessions, openProject } from "./lcedaCli.ts";
 
 function issue(problem: unknown) {
   const p = problem as { severity?: string; level?: string; code?: string };
@@ -48,6 +48,7 @@ async function auditDirectory(projectDir: string) {
 }
 
 type Check = { uuid: string; problems?: unknown[]; error?: string };
+export type ExpectedBoard = {id:string;pins:Record<string,string>;padCount:number}[];
 interface Report {
   erc: Check[];
   sync: { ok: boolean; error?: string };
@@ -132,13 +133,30 @@ const pcbs = await eda.dmt_Pcb.getAllPcbsInfo();
 if (pcbs?.length !== 1 || !pcbs[0]?.uuid) throw new Error("副本 PCB 数量或标识变化");
 const pcb = pcbs[0];
 `;
-const syncCode = `
+const syncCode = (expected?:ExpectedBoard) => `
 try {
   ${pcbCode}
   requireApi("pcb_Document.importChanges");
   await activate(pcb);
   const ok = (await eda.pcb_Document.importChanges(undefined, true)) === true;
-  return ok ? {ok} : {ok,error:"网表同步未返回成功"};
+  if (!ok) return {ok,error:"网表同步未返回成功"};
+  const expected = ${JSON.stringify(expected ?? [])};
+  if (!expected.length) return {ok};
+  const components = await eda.pcb_PrimitiveComponent.getAll();
+  const file = await eda.pcb_ManufactureData.getNetlistFile("pcb","JLCEDA");
+  const entries = Object.values(JSON.parse(await file.text()).components);
+  const readback = [];
+  for (const {id,pins,padCount} of expected) {
+    const part = components.find(c=>c.getState_Designator()===id);
+    const map = entries.find(c=>c.props.Designator===id)?.pinInfoMap;
+    if (!part || !map) throw Error(id+" 同步后未找到器件或网表");
+    const pads = await eda.pcb_PrimitiveComponent.getAllPinsByPrimitiveId(part.getState_PrimitiveId());
+    if (pads.length!==padCount || Object.keys(map).length!==Object.keys(pins).length ||
+        Object.entries(pins).some(([n,net])=>map[n]?.net!==(net==="NC"?"":net)))
+      throw Error(id+" 同步后焊盘数或引脚网络不符");
+    readback.push({id,padCount,pins:map});
+  }
+  return {ok,readback};
 } catch (e) { return {ok:false,error:String(e)}; }
 `;
 const drcCode = `
@@ -154,13 +172,16 @@ return await check(pcb, async () => {
 } catch (e) { return {uuid:"",error:String(e)}; }
 `;
 
-export async function runDrcOnTempCopy(projectDir: string, manager?: EdaManager, onProgress?: (event:ProgressEvent)=>void) {
+export async function runDrcOnTempCopy(projectDir: string, manager?: EdaManager, onProgress?: (event:ProgressEvent)=>void, expected?:ExpectedBoard) {
   const progress = trackProgress(onProgress);
   progress("准备临时副本");
   let copy: Awaited<ReturnType<typeof createProjectCopy>> | undefined;
   let complete = false;
   let summary = "";
   let session: string | undefined;
+  const owned = async () => (await listSessions()).value.some(s=>s.sessionId===session &&
+    s.origin==="cli" && s.headless===true && s.status!=="closed" &&
+    typeof s.path==="string" && copy && relative(copy.index,s.path)==="");
   try {
     copy = await createProjectCopy(projectDir);
     progress("打开无头会话","已复制独立工程");
@@ -172,6 +193,7 @@ export async function runDrcOnTempCopy(projectDir: string, manager?: EdaManager,
         session = value?.sessionId;
       }
       if (!session) throw new Error("CLI 没有返回副本会话 ID。");
+      if (!await owned()) throw new Error("未确认独立无头副本会话，已停止检查。");
     } catch (error) {
       throw copy.archive ? archiveOpenError(error) : error;
     }
@@ -188,7 +210,7 @@ export async function runDrcOnTempCopy(projectDir: string, manager?: EdaManager,
     const ercIncomplete = !erc.length || erc.some(c=>c.error);
     progress("网表同步",ercIncomplete ? erc.find(c=>c.error)?.error || "未找到原理图页" :
       erc.length+" 页 · "+erc.reduce((n,c)=>n+(c.problems?.length ?? 0),0)+" 条问题",ercIncomplete);
-    const sync = blocked ? {ok:false,error:blocked} : await invoke(syncCode) as Report["sync"];
+    const sync = blocked ? {ok:false,error:blocked} : await invoke(syncCode(expected)) as Report["sync"];
     if (typeof sync?.ok !== "boolean") throw new Error("网表同步状态未知。");
     progress("PCB DRC",sync.ok ? "同步成功" : sync.error || "同步未完成",!sync.ok);
     const drc: Check = blocked ? {uuid,error:blocked} : await invoke(drcCode) as Check;
@@ -198,6 +220,13 @@ export async function runDrcOnTempCopy(projectDir: string, manager?: EdaManager,
     return {erc,sync,drc};
   } catch (error) {
     summary = error instanceof LcedaCliError ? error.message : "阶段未完成";
+    if (error instanceof LcedaCliError) {
+      if (/\boom\b|out of memory/i.test(summary))
+        summary = "嘉立创 EDA 内存不足，请释放内存后重试。"+summary;
+      else if (/command space not ready/i.test(summary))
+        summary = "嘉立创 EDA 无头编辑器未就绪，请稍后重试。"+summary;
+      if (summary!==error.message) throw new LcedaCliError(error.code,summary,error.details);
+    }
     throw error;
   } finally {
     progress(copy ? "清理临时副本" : null,summary || "阶段未完成",!complete);
@@ -205,7 +234,10 @@ export async function runDrcOnTempCopy(projectDir: string, manager?: EdaManager,
       try {
         if (session) {
           if (manager) await manager.closeOwned(session);
-          else await closeSession(String(session), { destroy: true });
+          else if (await owned()) {
+            const closed = await closeSession(session, { destroy: true });
+            if (expected && (closed.value as {status?:string})?.status!=="closed") throw Error("未确认无头副本已销毁。");
+          }
         }
       } finally {
         await copy?.cleanup();

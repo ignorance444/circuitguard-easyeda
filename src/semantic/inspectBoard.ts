@@ -1,7 +1,7 @@
 import { projectTree, inspectPage } from "./projectTree.ts";
 import { importProject } from "../parser/projectImporter.ts";
 import { restoreDocumentState, restoreProjectDocumentStates, type DocumentState } from "./documentState.ts";
-import { extractComponents } from "./componentExtractor.ts";
+import { componentProperties, extractComponents } from "./componentExtractor.ts";
 import { extractPadNets } from "./padNetExtractor.ts";
 import { buildNetGraph } from "./netGraph.ts";
 import { parseRecordId } from "./recordIdentity.ts";
@@ -161,12 +161,26 @@ export function inspectBoard(board: DocumentState, documents: DocumentState[] = 
   const footprints = new Map(documents.filter(d => d.docType === "FOOTPRINT" && d.uuid)
     .map(d => [d.uuid, { title: geometry(d, "META").values().next().value?.title, pads: geometry(d, "PAD"), vias:geometry(d,"VIA"), silk:silkPaths(d) }]));
   const instances = extractComponents(board);
-  const devices=new Map(documents.filter(d=>d.docType==="DEVICE").map(d=>[d.uuid,
-    (geometry(d,"META").values().next().value as {attributes?:{Footprint?:string}})?.attributes?.Footprint]));
-  for (const c of instances) c.footprint ??= devices.get(String(c.attrs.Device));
-  const components = instances.map(({ attrs, ...c }) => ({
-    ...c, footprintName: footprints.get(c.footprint)?.title,
-  }));
+  const devices=new Map(documents.filter(d=>d.docType==="DEVICE" && d.uuid).map(d=>[d.uuid,
+    geometry(d,"META").values().next().value as {title?:string;attributes?:Record<string,unknown>}]));
+  const ink=new Map<number,string>();
+  for (const r of board.liveRecords.values()) {
+    if (r.type!=="LAYER") continue;
+    const p=r.payload as {layerId?:number;activeColor?:string};
+    const key=parseRecordId(r);
+    const id=p?.layerId ?? (key.kind==="composite" ? key.parts[1] : Number(r.id));
+    if ((id===3 || id===4) && typeof p?.activeColor==="string" && /^#[\da-f]{6}$/i.test(p.activeColor)) ink.set(id,p.activeColor);
+  }
+  const components = instances.map(instance=>{
+    const device=devices.get(String(instance.attrs.Device));
+    const defaults=device?.attributes;
+    instance.deviceName ??= device?.title;
+    if (typeof defaults?.Footprint==="string") instance.footprint ??= defaults.Footprint;
+    const {attrs,...c}=instance;
+    const footprintName=footprints.get(c.footprint)?.title;
+    const layer=c.layerId===1 ? 3 : c.layerId===2 ? 4 : 0;
+    return {...c,footprintName,properties:componentProperties(instance,defaults,footprintName,ink.get(layer) ?? colors[layer])};
+  });
   const byId = new Map(components.map(c => [c.id, c]));
   const independent = geometry(board, "PAD");
   let simplified = instances.some(c => /^(smd|smt)$/i.test(String(c.attrs["Mounting Type"] ?? c.attrs.PackageType ?? "")));
@@ -345,7 +359,8 @@ export async function inspectProject(projectDir: string, pcbUuid?: string) {
     for (const page of pages) {
       for (const {attrs,...c} of extractComponents(page,true)) {
         if (!/^Drawing-Symbol_/i.test(c.deviceName ?? ""))
-          snapshot.components.push({...c,footprintName:typeof attrs.FootprintName==="string"?attrs.FootprintName:undefined});
+          snapshot.components.push({...c,footprintName:typeof attrs.FootprintName==="string"?attrs.FootprintName:undefined,
+            properties:componentProperties({...c,attrs,x:undefined,y:undefined})});
       }
       for (const record of page.liveRecords.values()) {
         const data = record.payload as Geometry;

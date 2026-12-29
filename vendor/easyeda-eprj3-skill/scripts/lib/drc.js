@@ -129,6 +129,8 @@ function pcbGeometry(file) {
       const rot = ((b.angle || 0) + (pb.padAngle || 0)) * Math.PI / 180;
       const cos = Math.abs(Math.cos(rot)); const sin = Math.abs(Math.sin(rot));
       const pw = d.width || 20; const ph = d.height || 20;
+      const slot = pb.hole?.holeType === 'SLOT' && pb.hole.height > 0;
+      const swap = slot && Math.abs(pb.relativeAngle || 0) % 180 === 90;
       pads.push({
         ref,
         num: String(pb.num),
@@ -137,7 +139,8 @@ function pcbGeometry(file) {
         y: G.round(b.y + off.y),
         w: G.round(pw * cos + ph * sin),
         h: G.round(pw * sin + ph * cos),
-        hole: typeof pb.hole === 'number' ? pb.hole : pb.hole?.width || null,
+        hole: slot ? Math.min(pb.hole.width, pb.hole.height) : typeof pb.hole === 'number' ? pb.hole : pb.hole?.width || null,
+        slotRing: slot ? Math.min((swap ? ph : pw) - pb.hole.width, (swap ? pw : ph) - pb.hole.height) / 2 : undefined,
         layer: (pb.layerId === 1 && b.layerId === 2 ? 2 : pb.layerId) || 1
       });
     }
@@ -597,7 +600,7 @@ function checkGeometry(geo, opts) {
   }
   for (const p of geo.pads) {
     if (!p.hole) continue;
-    const ring = (Math.min(p.w, p.h) - p.hole) / 2;
+    const ring = p.slotRing ?? (Math.min(p.w, p.h) - p.hole) / 2;
     if (ring < rules.minRing - 0.001) {
       add('D010', `pad ${p.ref}.${p.num} has a ${ring.toFixed(1)} mil annular ring (copper ${Math.min(p.w, p.h)}, drill ${p.hole}) — min ${rules.minRing}`, {
         net: p.net, ref: p.ref,

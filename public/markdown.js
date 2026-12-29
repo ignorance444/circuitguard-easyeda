@@ -1,11 +1,18 @@
 export const escapeHtml = value => String(value ?? "—").replaceAll("&", "&amp;").replaceAll("<", "&lt;")
   .replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 
-// 先整体转义。只生成固定标签，不解析 HTML、链接、图片或代码语言属性。
+// 先整体转义。仅识别显式 HTTP(S) 链接，不解析 HTML、图片或代码语言属性。
 export function renderMarkdown(text) {
   const lines = escapeHtml(text).replace(/\r\n?/g,"\n").split("\n");
-  const inline = s => s.replace(/`([^`]+)`|\*\*([^*]+)\*\*/g, (_,code,bold) =>
-    code === undefined ? "<strong>"+bold+"</strong>" : "<code>"+code+"</code>");
+  const inline = s => s.replace(/`([^`]+)`|\*\*([^*]+)\*\*|(?<!!)\[([^\]]+)\]\((https?:\/\/[^\s()]+)\)/gi, (raw,code,bold,label,href) => {
+    if (code) return "<code>"+code+"</code>";
+    if (bold) return "<strong>"+bold+"</strong>";
+    try {
+      const url = new URL(href.replaceAll("&amp;","&"));
+      if (!["http:","https:"].includes(url.protocol) || url.username || url.password) return raw;
+      return '<a href="'+href+'" target="_blank" rel="noopener noreferrer">'+label+'</a>';
+    } catch { return raw; }
+  });
   const cells = s => s?.startsWith("|") && s.endsWith("|") && s.length>2
     ? s.slice(1,-1).split("|").map(c=>c.trim()) : null;
   const row = (values,tag) => "<tr>"+values.map(c=>"<"+tag+">"+inline(c)+"</"+tag+">").join("")+"</tr>";

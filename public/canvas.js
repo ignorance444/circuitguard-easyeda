@@ -1,4 +1,4 @@
-import {visible, layerVisible} from "./viewer.js";
+import {visible, layerVisible, copperView} from "./viewer.js";
 
 const overlaps=(a,b)=>a.left<=b.right && a.right>=b.left && a.top<=b.bottom && a.bottom>=b.top;
 const area=(left,top,right,bottom)=>({left,top,right,bottom});
@@ -257,8 +257,10 @@ export function canvasRenderer(canvas,thumb) {
       if (state.viewer.locked.has(p.key) || !display(p)) continue;
       if (p.key==="pours" && scene.edge && display(scene.edge) && !hit.isPointInPath(scene.edge.path,x,y)) continue;
       hit.lineWidth=(p.width || 0)+2*tol;
-      if (hit.isPointInStroke(p.path,x,y) || p.fill && p.key!=="outlines" && hit.isPointInPath(p.path,x,y,"evenodd"))
+      if (hit.isPointInStroke(p.path,x,y) || p.fill && p.key!=="outlines" && hit.isPointInPath(p.path,x,y,"evenodd")) {
+        if (p.owner && p.key==="pads" && !state.viewer.locked.has("components")) return p.owner;
         return p.target.startsWith("c:") && state.viewer.locked.has("components") ? "o:"+p.key : p.target;
+      }
     }
   }
   // 大板按对象种类缓存透明位图。只重算受图层变化影响的类别，锁定只改变命中。
@@ -281,6 +283,8 @@ export function canvasRenderer(canvas,thumb) {
       const shown=[...layers].filter(id=>layerVisible(v,id,key));
       if (!shown.length) continue;
       const signature=[w,h,process,shown.join(","),!!v.solo || v.group!=="all",
+        key==="outlines" && copperView(v),
+        (key==="silk" || key==="components") && state.colors,
         key==="components" && v.hidden.has("silk"),key==="pours" && !!scene.edge && display(scene.edge)].join("/");
       const cacheKey=(v.solo?"solo:":"")+key;
       let entry=cache.get(cacheKey);
@@ -307,6 +311,7 @@ export function canvasRenderer(canvas,thumb) {
     const b=scene.bounds,coat=ctx.createLinearGradient(b.x,b.y,b.x+b.w,b.y+b.h);
     coat.addColorStop(0,light);coat.addColorStop(1,dark);
     const all=v.group==="all" && !v.solo && !v.net && !v.focus;
+    const outlineOnly=copperView(v);
     const viewport=area(x,y,x+w/scale,y+h/scale);
     const list=subset ?? (full ? scene.items : scene.query(viewport));
     const batches=new Map(),drills=new Path2D();
@@ -327,9 +332,10 @@ export function canvasRenderer(canvas,thumb) {
       const lit=focus.has(p.target) || focus.has(p.owner);
       const opacity=(v.focus && layer!==v.focus || !lit && (focus.size || search)) ? .16 : 1;
       const copper=all && (layer===1 || layer===2)?(layer===1?top:bottom):v.layers.get(layer)?.color || ink;
-      const color=lit?"#ffad17":p.color || (key==="silk" || key==="texts"?ink:key==="keepouts"?"#ff7794":
-        key==="constraints"?"#e6b7ff":key==="components"?"#75e0e7":copper);
-      const width=Math.max((p.width || 1)*(lit?1.5:1),(lit?1.8:.72)/scale);
+      const override=p.owner && (key==="silk" || key==="components") && v.silkColors.get(p.owner);
+      const color=override || (lit?"#ffad17":p.color || (key==="silk" || key==="texts"?ink:key==="keepouts"?"#ff7794":
+        key==="constraints"?"#e6b7ff":key==="components"?"#75e0e7":copper));
+      const width=Math.max((p.width || 1)*(lit?1.5:1),(lit?1.8:outlineOnly && key==="outlines"?1.5:.72)/scale);
       if (key==="traces") {
         if (dashed) {ctx.setLineDash([]);dashed=false;}
         const k=layer+" "+width+" "+color+" "+opacity;
@@ -369,7 +375,7 @@ export function canvasRenderer(canvas,thumb) {
         ctx.fillStyle=lit?color:finish;ctx.fill(path);
         if (p.drill && !(key==="vias" && process.viaProcess==="plugged")) drills.addPath(p.drill);
       } else {
-        if (p.fill) {
+        if (p.fill && !(outlineOnly && key==="outlines")) {
           ctx.fillStyle=key==="outlines"?coat:color;
           ctx.globalAlpha=opacity*(key==="pours" ? .115:key==="components" ? .12:dash ? .09:key==="fills" ? .66:1);
           ctx.fill(path,"evenodd");ctx.globalAlpha=opacity;
@@ -451,10 +457,11 @@ export function canvasRenderer(canvas,thumb) {
     }
     if (!scene) return;
     const {viewer:v,image,order,focus,search}=options;
-    const key=JSON.stringify([v.group,v.solo,v.focus,[...v.hiddenLayers],[...v.hidden],v.net,v.keepReference,order,!!image]);
+    const colors=JSON.stringify([...v.silkColors]);
+    const key=JSON.stringify([v.group,v.solo,v.focus,[...v.hiddenLayers],[...v.hidden],v.net,v.keepReference,order,!!image,colors]);
     const selection=JSON.stringify([search,[...focus]]);
     if (key!==state?.key || selection!==state?.selection) base=detail=null;
-    state={...options,key,selection,related:new Set(board.graph.nets[v.net]?.map(p=>"c:"+p.componentId))};
+    state={...options,key,selection,colors,related:new Set(board.graph.nets[v.net]?.map(p=>"c:"+p.componentId))};
     return scene.bounds;
   }
   return {view,update,pick};

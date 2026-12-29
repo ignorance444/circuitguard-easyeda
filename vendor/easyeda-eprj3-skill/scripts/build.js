@@ -341,7 +341,7 @@ function placeSchematicComponent(em, project, pl, lib, design) {
     symbolName: entry.title || entry.name,
     footprintUuid: fpEntry ? fpEntry.footprintUuid : undefined,
     footprintName: fpEntry ? (fpEntry.title || fpEntry.name) : undefined,
-    attributes: E.model3DAttributes(fpEntry),
+    attributes: { ...E.model3DAttributes(fpEntry), ...pl.part.verifiedAttributes },
     tags: [],
     source: E.makeSource(E.uuid32(), project.index.owner_uuid),
     client: project.client,
@@ -450,7 +450,7 @@ function placePcbComponent(em, project, design, pl, lib, opts) {
     symbolName: sym.entry.title || sym.name,
     footprintUuid: fpEntry.footprintUuid,
     footprintName: fpEntry.title || fpEntry.name,
-    attributes: E.model3DAttributes(fpEntry),
+    attributes: { ...E.model3DAttributes(fpEntry), ...part.verifiedAttributes },
     tags: [],
     source: E.makeSource(E.uuid32(), project.index.owner_uuid),
     client: project.client,
@@ -484,6 +484,7 @@ function placePcbComponent(em, project, design, pl, lib, opts) {
   if (opts && opts.docsOnly) return result;
   const block = E.pcbComponentBlock({
     compId: E.randId(),
+    refPosition: design.pcbSpec.refPositions?.[part.id],
     x: px, y: py, angle: angle || 0,
     deviceUuid,
     deviceName: deviceTitle,
@@ -743,10 +744,11 @@ function main() {
     // block's parts, the title sits on its top edge)
     em.addLines([E.schRectLine({
       x1: b.rect.x1, y1: b.rect.y1, x2: b.rect.x2, y2: b.rect.y2,
+      dashed: design.schSpec.dashedFrames === true,
       zIndex: em.nextZ(), ticketBase: em.nextTicket()
     })]);
     em.addLines([E.schTextLine({
-      x: b.rect.x1 + 10, y: b.rect.y2 - 20,
+      x: b.rect.x1 + 10, y: b.rect.y2 - 20, align: 'LEFT_MIDDLE',
       value: b.title, fontSize: 14,
       zIndex: em.nextZ(), ticketBase: em.nextTicket()
     })]);
@@ -831,6 +833,7 @@ function main() {
       segs: w.segs.map((s) => ({ startX: s.x1, startY: s.y1, endX: s.x2, endY: s.y2 })),
       net: w.net,
       netVisible: w.label,
+      labelAtEnd: design.schSpec.labelAtEnd === true,
       zIndex: em.nextZ(),
       ticketBase: em.nextTicket() - 1
     });
@@ -1040,6 +1043,9 @@ function main() {
     const em = new Emitter(pcbDoc.file);
     for (const track of pcbLayout.tracks) em.addLines([E.pcbTrackLine({ ...track, ticketBase: em.nextTicket() })]);
     for (const via of pcbLayout.vias) em.addLines([E.pcbViaLine({ ...via, ticketBase: em.nextTicket() })]);
+    for (const { text, x, y, origin } of design.pcbSpec.silk || []) {
+      em.addLines([E.pcbStringLine({ text, x, y, origin, layerId: 3, fontSize: 30, ticketBase: em.nextTicket() })]);
+    }
     em.flush();
     const nets = new Set(pcbGeoPads.map((p) => p.net).filter((n) => n && !Layout.isNC(n)));
     if (nets.size) E.ensurePcbNets(pcbDoc.file, [...nets]);
