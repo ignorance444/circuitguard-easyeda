@@ -9,6 +9,7 @@ import { estimateSize, previewPath } from "./previewPath.ts";
 
 interface Geometry {
   layerId?: number; netName?: string; title?: string;
+  name?:string;keepIsland?:boolean;locked?:boolean;pourType?:{pourType?:string;fineness?:number};order?:number;
   startX?: number; startY?: number; endX?: number; endY?: number; width?: number;
   path?: unknown[]; polyType?: string; regionType?: string;
   x?:number; y?:number; diameter?:number; innerDiameter?:number; holeDiameter?:number; viaDiameter?:number; viaHoleDiameter?:number;
@@ -136,7 +137,7 @@ function layerInfo(board:DocumentState, counts:Map<number,number>) {
 }
 
 function regions(board: DocumentState) {
-  type Region={id:string;layerId:number;netName:string;d:string;bounds:number[][]};
+  type Region={id:string;layerId:number;netName:string;d:string;bounds:number[][];managed?:boolean;rings?:unknown[]};
   const groups={pours:[] as Region[],fills:[] as Region[],keepouts:[] as Region[],
     constraints:[] as Region[],slots:[] as Region[]};
   for (const {type,id,payload} of board.liveRecords.values()) {
@@ -152,7 +153,10 @@ function regions(board: DocumentState) {
       ["KEEP_OUT","KEEPOUT","PROHIBITED_REGION"].includes(type)) key="keepouts";
     else continue;
     const path=rings(p.path);
-    if (path) groups[key].push({...path,id:String(id),layerId:p.layerId,netName:typeof p.netName==="string"?p.netName:""});
+    const managed=key==="pours" && p.name==="CG_GND_"+p.layerId && p.keepIsland===false && p.locked===false &&
+      p.pourType?.pourType==="SOLID" && p.pourType.fineness===8 && p.width===.2 && p.order===0;
+    if (path) groups[key].push({...path,id:String(id),layerId:p.layerId,netName:typeof p.netName==="string"?p.netName:"",
+      ...(managed?{managed,rings:p.path}:{})});
   }
   return groups;
 }
@@ -160,6 +164,15 @@ function regions(board: DocumentState) {
 export function inspectBoard(board: DocumentState, documents: DocumentState[] = []) {
   const footprints = new Map(documents.filter(d => d.docType === "FOOTPRINT" && d.uuid)
     .map(d => [d.uuid, { title: geometry(d, "META").values().next().value?.title, pads: geometry(d, "PAD"), vias:geometry(d,"VIA"), silk:silkPaths(d) }]));
+  // 跨工程导出会重新分配封装 UUID。以封装局部几何及焊盘编号识别同一封装。
+  const footprintGeometry:Record<string,string>=Object.create(null);
+  for (const [id,fp] of footprints) {
+    const shapes=[...fp.pads.values(),...fp.vias.values()].map(g=>JSON.stringify([
+      (g as Geometry & {num?:string}).num,g.layerId,g.centerX,g.centerY,g.padAngle,g.relativeAngle,
+      g.padOffsetX,g.padOffsetY,g.defaultPad,g.hole,g.plated,g.viaDiameter,g.holeDiameter,
+    ])).sort();
+    if (shapes.length) footprintGeometry[id!]=JSON.stringify(shapes);
+  }
   const instances = extractComponents(board);
   const devices=new Map(documents.filter(d=>d.docType==="DEVICE" && d.uuid).map(d=>[d.uuid,
     geometry(d,"META").values().next().value as {title?:string;attributes?:Record<string,unknown>}]));
@@ -335,7 +348,7 @@ export function inspectBoard(board: DocumentState, documents: DocumentState[] = 
   artwork(boardSilk);
   for (const c of placed) artwork(footprints.get(c.footprint)?.silk ?? [],c.layerId===2);
   return { ...layerInfo(board,counts),objectCounts,vias, silk, texts, boardSilk, footprintSilk, positionBoxes,
-    pours, fills, keepouts, constraints, slots, lines, outlinePaths,
+    pours, fills, keepouts, constraints, slots, lines, outlinePaths,footprintGeometry,
     estimatedBoardMm:estimateSize(outlines), uuid: board.uuid, unit: "mil", components, pads, graph, holes, traces, outlines,
     previewHint: simplified ? "仅简化预览，超出 2 层直插范围" : undefined,
     kpi: { ...graph.summary, holeCount: holes.length, traceCount: traces.length } };

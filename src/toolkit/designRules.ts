@@ -1,7 +1,7 @@
 import type { BoardSnapshot } from "../semantic/inspectBoard.ts";
 import type { Finding } from "../sim/electricalPreflight.ts";
 
-export const handSolderRules = "2 层直插/贴片（SMD）通用建议：100×100 mm 免费打样尺寸参考（以实际下单为准），安装孔孔壁距板边建议至少 1 mm，丝印避开焊盘，按电源脚检查近端去耦，检查极性、接插件防反插和返修空间；细间距贴片（QFN/BGA/0201）建议使用钢网、回流焊或 SMT 贴片。";
+export const handSolderRules = "安装孔孔壁距板边建议至少 1 mm，丝印避开焊盘，按电源脚检查近端去耦，检查极性、接插件防反插和返修空间。细间距贴片（QFN/BGA/0201）建议使用钢网、回流焊或 SMT 贴片。";
 
 export function designRules(board: BoardSnapshot) {
   const result: Finding[] = [];

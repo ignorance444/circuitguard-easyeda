@@ -8,7 +8,7 @@
   "productName": "CircuitGuard Studio",
   "exports": "./dist/index.js",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12.0"
   },
   "scripts": {
     "app": "node ./dist/server/appServer.js",
@@ -17,7 +17,10 @@
     "build:electron": "npm run build && tsc -p tsconfig.electron.json",
     "desktop": "npm run build:electron && electron .",
     "shortcut": "npm run build:electron && powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/create-shortcut.ps1",
+    "bom": "node scripts/estimate-bom.mjs",
+    "repair:nc": "node scripts/repair-nc.mjs",
     "test": "vitest run",
+    "test:contest": "vitest run tests/contest.test.ts --maxWorkers=1",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

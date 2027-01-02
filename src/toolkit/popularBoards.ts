@@ -14,7 +14,7 @@ const families={
     option("esp-classic","ESP32-WROOM-32E 经典款","经典","Type-C 5V → AMS1117-3.3，双按键、GPIO 和 UART 排针。下载需外接串口模块。",80,50,3.3,"mixed","C2973652"),
     socket("ESP32")],
   stm:[option("stm-f103","STM32F103C8T6 初版","推荐","Type-C 5V → AMS1117-3.3，复位、BOOT0、SWD 与 PC13 指示灯，使用内部 HSI。",80,50,3.3,"mixed","C8734"),socket("STM32")],
-  rp:[option("rp2040","RP2040 初版","推荐","Type-C 5V → AMS1117-3.3 电源树，主控多路供电、Flash 和时钟待接。",80,50,3.3,"mixed","C2961140"),socket("Pico")],
+  rp:[option("rp2040","RP2040 初版","仅电源示例","主控未接线，不能启动。仅用于演示 Type-C 5V → AMS1117-3.3，未完成 Flash 和时钟。",80,50,3.3,"mixed","C2961140"),socket("Pico")],
   timer:[option("timer-dip","555 经典直插款","推荐","直插定时器和闪灯电路，方便手焊调试。",70,45,5,"tht","C46749"),
     option("timer-sop","555 紧凑贴片款","紧凑","贴片定时器与阻容，保留直插供电入口。",50,35,5,"mixed","C695838")],
   light:[option("light-tht","电源指示板 直插款","推荐","直插电阻与红色指示灯，适合练习手焊。",50,35,5,"tht","C9900011189"),

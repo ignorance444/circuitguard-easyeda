@@ -1,0 +1,642 @@
+[
+  {
+    "supplierId": "C2757850",
+    "manufacturerId": "AHT20",
+    "footprintTitle": "SENSOR-SMD_L3.0-W3.0-P1.00-BR",
+    "symbolUuid": "7a8d0ad1520c403ca1b4478e45db2d6b",
+    "symbolTitle": "AHT20_C2757850",
+    "footprintUuid": "ce1b46763d3a47c894c55e77e09047e2",
+    "symbol": {
+      "unit": "10mil",
+      "pins": [
+        {
+          "pinId": "e2",
+          "pinNumber": "1",
+          "pinName": "NC",
+          "x": -35,
+          "y": 10,
+          "rotation": 180,
+          "side": "left",
+          "length": 10,
+          "direction": "Undefined"
+        },
+        {
+          "pinId": "e6",
+          "pinNumber": "2",
+          "pinName": "VDD",
+          "x": -35,
+          "y": 0,
+          "rotation": 180,
+          "side": "left",
+          "length": 10,
+          "direction": "Undefined"
+        },
+        {
+          "pinId": "e10",
+          "pinNumber": "3",
+          "pinName": "SCL",
+          "x": -35,
+          "y": -10,
+          "rotation": 180,
+          "side": "left",
+          "length": 10,
+          "direction": "Undefined"
+        },
+        {
+          "pinId": "e14",
+          "pinNumber": "4",
+          "pinName": "SDA",
+          "x": 35,
+          "y": -10,
+          "rotation": 0,
+          "side": "right",
+          "length": 10,
+          "direction": "Undefined"
+        },
+        {
+          "pinId": "e18",
+          "pinNumber": "5",
+          "pinName": "GND",
+          "x": 35,
+          "y": 0,
+          "rotation": 0,
+          "side": "right",
+          "length": 10,
+          "direction": "Undefined"
+        },
+        {
+          "pinId": "e22",
+          "pinNumber": "6",
+          "pinName": "NC",
+          "x": 35,
+          "y": 10,
+          "rotation": 0,
+          "side": "right",
+          "length": 10,
+          "direction": "Undefined"
+        }
+      ]
+    },
+    "footprint": {
+      "unit": "mil",
+      "pads": [
+        {
+          "padId": "e13",
+          "padNumber": "1",
+          "shape": "RECT",
+          "type": "NORMAL",
+          "plated": true,
+          "x": 39.369,
+          "y": -39.369,
+          "rotation": 180,
+          "width": 31.496,
+          "height": 19.685,
+          "layerIds": [
+            1
+          ],
+          "bbox": {
+            "minX": 23.621,
+            "minY": -49.2115,
+            "maxX": 55.117000000000004,
+            "maxY": -29.5265
+          }
+        },
+        {
+          "padId": "e14",
+          "padNumber": "2",
+          "shape": "RECT",
+          "type": "NORMAL",
+          "plated": true,
+          "x": 39.369,
+          "y": 0.001,
+          "rotation": 180,
+          "width": 31.496,
+          "height": 19.685,
+          "layerIds": [
+            1
+          ],
+          "bbox": {
+            "minX": 23.621,
+            "minY": -9.841500000000002,
+            "maxX": 55.117000000000004,
+            "maxY": 9.8435
+          }
+        },
+        {
+          "padId": "e15",
+          "padNumber": "3",
+          "shape": "RECT",
+          "type": "NORMAL",
+          "plated": true,
+          "x": 39.369,
+          "y": 39.371,
+          "rotation": 180,
+          "width": 31.496,
+          "height": 19.685,
+          "layerIds": [
+            1
+          ],
+          "bbox": {
+            "minX": 23.621,
+            "minY": 29.5285,
+            "maxX": 55.117000000000004,
+            "maxY": 49.2135
+          }
+        },
+        {
+          "padId": "e16",
+          "padNumber": "4",
+          "shape": "RECT",
+          "type": "NORMAL",
+          "plated": true,
+          "x": -39.371,
+          "y": 39.371,
+          "rotation": 180,
+          "width": 31.496,
+          "height": 19.685,
+          "layerIds": [
+            1
+          ],
+          "bbox": {
+            "minX": -55.119,
+            "minY": 29.5285,
+            "maxX": -23.623,
+            "maxY": 49.2135
+          }
+        },
+        {
+          "padId": "e17",
+          "padNumber": "5",
+          "shape": "RECT",
+          "type": "NORMAL",
+          "plated": true,
+          "x": -39.371,
+          "y": 0.001,
+          "rotation": 180,
+          "width": 31.496,
+          "height": 19.685,
+          "layerIds": [
+            1
+          ],
+          "bbox": {
+            "minX": -55.119,
+            "minY": -9.841500000000002,
+            "maxX": -23.623,
+            "maxY": 9.8435
+          }
+        },
+        {
+          "padId": "e18",
+          "padNumber": "6",
+          "shape": "RECT",
+          "type": "NORMAL",
+          "plated": true,
+          "x": -39.371,
+          "y": -39.369,
+          "rotation": 180,
+          "width": 31.496,
+          "height": 19.685,
+          "layerIds": [
+            1
+          ],
+          "bbox": {
+            "minX": -55.119,
+            "minY": -49.2115,
+            "maxX": -23.623,
+            "maxY": -29.5265
+          }
+        }
+      ]
+    },
+    "attributes": {},
+    "pinCount": 6,
+    "padCount": 6,
+    "electricalParams": {
+      "Voltage - Supply": "2.2V~5.5V"
+    }
+  },
+  {
+    "supplierId": "C440198",
+    "manufacturerId": "GRM21BR61H106KE43L",
+    "footprintTitle": "C0805",
+    "symbolUuid": "2e54d9f6ef024fd6a073cb020500c9e8",
+    "symbolTitle": "GRM21BR61H106KE43L",
+    "footprintUuid": "ccb32feceadc4298b406326a506ce8e7",
+    "symbol": {
+      "unit": "10mil",
+      "pins": [
+        {
+          "pinId": "e4",
+          "pinNumber": "1",
+          "pinName": "1",
+          "x": -20,
+          "y": 0,
+          "rotation": 180,
+          "side": "left",
+          "length": 10,
+          "direction": "Undefined"
+        },
+        {
+          "pinId": "e10",
+          "pinNumber": "2",
+          "pinName": "2",
+          "x": 20,
+          "y": 0,
+          "rotation": 0,
+          "side": "right",
+          "length": 10,
+          "direction": "Undefined"
+        }
+      ]
+    },
+    "footprint": {
+      "unit": "mil",
+      "pads": [
+        {
+          "padId": "e15",
+          "padNumber": "2",
+          "shape": "RECT",
+          "type": "NORMAL",
+          "plated": true,
+          "x": 39.37,
+          "y": 0,
+          "rotation": 0,
+          "width": 55.512,
+          "height": 53.15,
+          "layerIds": [
+            1
+          ],
+          "bbox": {
+            "minX": 11.613999999999997,
+            "minY": -26.575,
+            "maxX": 67.126,
+            "maxY": 26.575
+          }
+        },
+        {
+          "padId": "e16",
+          "padNumber": "1",
+          "shape": "RECT",
+          "type": "NORMAL",
+          "plated": true,
+          "x": -39.37,
+          "y": 0,
+          "rotation": 0,
+          "width": 55.512,
+          "height": 53.15,
+          "layerIds": [
+            1
+          ],
+          "bbox": {
+            "minX": -67.126,
+            "minY": -26.575,
+            "maxX": -11.613999999999997,
+            "maxY": 26.575
+          }
+        }
+      ]
+    },
+    "attributes": {
+      "Value": "10uF"
+    },
+    "pinCount": 2,
+    "padCount": 2,
+    "electricalParams": {}
+  },
+  {
+    "supplierId": "C82227",
+    "manufacturerId": "HDC1080DMBR",
+    "footprintTitle": "SENSOR-SMD_HDC1080DMBR",
+    "symbolUuid": "74797be532144dca96c3c6a245040126",
+    "symbolTitle": "HDC1080DMBR",
+    "footprintUuid": "06fe9e0b56784dd78428f00ead5f7fd6",
+    "symbol": {
+      "unit": "10mil",
+      "pins": [
+        {
+          "pinId": "e6",
+          "pinNumber": "1",
+          "pinName": "SDA",
+          "x": -40,
+          "y": 10,
+          "rotation": 180,
+          "side": "left",
+          "length": 10,
+          "direction": "Undefined"
+        },
+        {
+          "pinId": "e10",
+          "pinNumber": "2",
+          "pinName": "GND",
+          "x": -40,
+          "y": 0,
+          "rotation": 180,
+          "side": "left",
+          "length": 10,
+          "direction": "Undefined"
+        },
+        {
+          "pinId": "e14",
+          "pinNumber": "3",
+          "pinName": "NC",
+          "x": -40,
+          "y": -10,
+          "rotation": 180,
+          "side": "left",
+          "length": 10,
+          "direction": "Undefined"
+        },
+        {
+          "pinId": "e18",
+          "pinNumber": "4",
+          "pinName": "NC",
+          "x": 40,
+          "y": -15,
+          "rotation": 0,
+          "side": "right",
+          "length": 10,
+          "direction": "Undefined"
+        },
+        {
+          "pinId": "e22",
+          "pinNumber": "5",
+          "pinName": "VDD",
+          "x": 40,
+          "y": -5,
+          "rotation": 0,
+          "side": "right",
+          "length": 10,
+          "direction": "Undefined"
+        },
+        {
+          "pinId": "e26",
+          "pinNumber": "6",
+          "pinName": "SCL",
+          "x": 40,
+          "y": 5,
+          "rotation": 0,
+          "side": "right",
+          "length": 10,
+          "direction": "Undefined"
+        },
+        {
+          "pinId": "e30",
+          "pinNumber": "7",
+          "pinName": "EP",
+          "x": 40,
+          "y": 15,
+          "rotation": 0,
+          "side": "right",
+          "length": 10,
+          "direction": "Undefined"
+        }
+      ]
+    },
+    "footprint": {
+      "unit": "mil",
+      "pads": [
+        {
+          "padId": "e9",
+          "padNumber": "1",
+          "shape": "OVAL",
+          "type": "NORMAL",
+          "plated": true,
+          "x": -60.925,
+          "y": 39.37,
+          "rotation": 0,
+          "width": 37.402,
+          "height": 22.047,
+          "layerIds": [
+            1
+          ],
+          "bbox": {
+            "minX": -79.626,
+            "minY": 28.3465,
+            "maxX": -42.224,
+            "maxY": 50.393499999999996
+          }
+        },
+        {
+          "padId": "e10",
+          "padNumber": "2",
+          "shape": "OVAL",
+          "type": "NORMAL",
+          "plated": true,
+          "x": -60.925,
+          "y": 0,
+          "rotation": 0,
+          "width": 37.402,
+          "height": 22.047,
+          "layerIds": [
+            1
+          ],
+          "bbox": {
+            "minX": -79.626,
+            "minY": -11.0235,
+            "maxX": -42.224,
+            "maxY": 11.0235
+          }
+        },
+        {
+          "padId": "e11",
+          "padNumber": "3",
+          "shape": "OVAL",
+          "type": "NORMAL",
+          "plated": true,
+          "x": -60.925,
+          "y": -39.37,
+          "rotation": 0,
+          "width": 37.402,
+          "height": 22.047,
+          "layerIds": [
+            1
+          ],
+          "bbox": {
+            "minX": -79.626,
+            "minY": -50.393499999999996,
+            "maxX": -42.224,
+            "maxY": -28.3465
+          }
+        },
+        {
+          "padId": "e12",
+          "padNumber": "4",
+          "shape": "OVAL",
+          "type": "NORMAL",
+          "plated": true,
+          "x": 60.925,
+          "y": -39.37,
+          "rotation": 0,
+          "width": 37.402,
+          "height": 22.047,
+          "layerIds": [
+            1
+          ],
+          "bbox": {
+            "minX": 42.224,
+            "minY": -50.393499999999996,
+            "maxX": 79.626,
+            "maxY": -28.3465
+          }
+        },
+        {
+          "padId": "e13",
+          "padNumber": "5",
+          "shape": "OVAL",
+          "type": "NORMAL",
+          "plated": true,
+          "x": 60.925,
+          "y": 0,
+          "rotation": 0,
+          "width": 37.402,
+          "height": 22.047,
+          "layerIds": [
+            1
+          ],
+          "bbox": {
+            "minX": 42.224,
+            "minY": -11.0235,
+            "maxX": 79.626,
+            "maxY": 11.0235
+          }
+        },
+        {
+          "padId": "e14",
+          "padNumber": "6",
+          "shape": "OVAL",
+          "type": "NORMAL",
+          "plated": true,
+          "x": 60.925,
+          "y": 39.37,
+          "rotation": 0,
+          "width": 37.402,
+          "height": 22.047,
+          "layerIds": [
+            1
+          ],
+          "bbox": {
+            "minX": 42.224,
+            "minY": 28.3465,
+            "maxX": 79.626,
+            "maxY": 50.393499999999996
+          }
+        },
+        {
+          "padId": "e15",
+          "padNumber": "7",
+          "shape": "RECT",
+          "type": "NORMAL",
+          "plated": true,
+          "x": -0.005,
+          "y": 0,
+          "rotation": 0,
+          "width": 59.055,
+          "height": 94.488,
+          "layerIds": [
+            1
+          ],
+          "bbox": {
+            "minX": -29.5325,
+            "minY": -47.244,
+            "maxX": 29.5225,
+            "maxY": 47.244
+          }
+        }
+      ]
+    },
+    "attributes": {},
+    "pinCount": 7,
+    "padCount": 7,
+    "electricalParams": {
+      "Voltage - Supply": "2.7V~5.5V"
+    }
+  },
+  {
+    "supplierId": "C14663",
+    "manufacturerId": "CC0603KRX7R9BB104",
+    "footprintTitle": "C0603",
+    "symbolUuid": "061a2c804ac94030b09af596bddca03c",
+    "symbolTitle": "CC0603KRX7R9BB104",
+    "footprintUuid": "76d6c29a47804db487f8a92b2621751b",
+    "symbol": {
+      "unit": "10mil",
+      "pins": [
+        {
+          "pinId": "e1",
+          "pinNumber": "1",
+          "pinName": "1",
+          "x": -20,
+          "y": 0,
+          "rotation": 180,
+          "side": "left",
+          "length": 10,
+          "direction": "Undefined"
+        },
+        {
+          "pinId": "e7",
+          "pinNumber": "2",
+          "pinName": "2",
+          "x": 20,
+          "y": 0,
+          "rotation": 0,
+          "side": "right",
+          "length": 10,
+          "direction": "Undefined"
+        }
+      ]
+    },
+    "footprint": {
+      "unit": "mil",
+      "pads": [
+        {
+          "padId": "e14",
+          "padNumber": "2",
+          "shape": "RECT",
+          "type": "NORMAL",
+          "plated": true,
+          "x": 27.56,
+          "y": 0,
+          "rotation": 0,
+          "width": 31.496,
+          "height": 35.433,
+          "layerIds": [
+            1
+          ],
+          "bbox": {
+            "minX": 11.812,
+            "minY": -17.7165,
+            "maxX": 43.308,
+            "maxY": 17.7165
+          }
+        },
+        {
+          "padId": "e15",
+          "padNumber": "1",
+          "shape": "RECT",
+          "type": "NORMAL",
+          "plated": true,
+          "x": -27.56,
+          "y": 0,
+          "rotation": 0,
+          "width": 31.496,
+          "height": 35.433,
+          "layerIds": [
+            1
+          ],
+          "bbox": {
+            "minX": -43.308,
+            "minY": -17.7165,
+            "maxX": -11.812,
+            "maxY": 17.7165
+          }
+        }
+      ]
+    },
+    "attributes": {
+      "Value": "100nF"
+    },
+    "pinCount": 2,
+    "padCount": 2,
+    "electricalParams": {}
+  }
+]

@@ -27,7 +27,8 @@ const classic={
 it.each(["ESP32","ESP32-S3","STM32","RP2040","555","闪灯","定时","电源指示板"])("%s 只合并精确料号的 CLI 结果",family=>{
   const cards=popularBoards(family,[classic]);
   expect([2,3]).toContain(cards.length);
-  expect(cards[0]?.tag).toBe("推荐");
+  expect(cards[0]?.tag).toBe(family==="RP2040"?"仅电源示例":"推荐");
+  if(family==="RP2040") expect(cards[0]?.summary).toContain("不能启动");
   for (const card of cards) {
     expect(selectedBoard(card.buildPrompt,"")?.id).toBe(card.id);
     if (card.chipQuery==="C2973652") expect(card).toMatchObject({supplierId:"C2973652",pinCount:39,padCount:47,

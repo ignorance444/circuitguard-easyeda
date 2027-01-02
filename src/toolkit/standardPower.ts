@@ -9,6 +9,7 @@ export function companionIds(mods:BoardOverrides) {
   const micro=mods.usbConnector==="micro-usb";
   const ids=standardIds.filter(id=>!(micro && ["C165948","C23186"].includes(id)) &&
     !(mods.tvs===false && id==="C2980403"));
+  if (mods.regulator==="AP63203") ids.splice(ids.indexOf("C2891839"),1,"C780769","C6808101","C97972");
   if (micro) ids.push(microUsbId);
   if (mods.regulator==="ME6211") ids.push("C82942");
   return ids;
@@ -29,6 +30,9 @@ function requireNets(c:Connection, counts:Record<string,number>) {
 
 export function standardConnections(chip:LibraryDevice, devices:LibraryDevice[], board:{width:number;height:number;layers:number},mods:BoardOverrides={}) {
   const {supplierId}=chip;
+  const buttons=mods.userButtons??0;
+  if (![0,1,2].includes(buttons) || buttons && supplierId!=="C3013945")
+    throw Error("仅 ESP32-S3 标准版支持一至两个用户按键，未生成不完整工程。");
   const s3=supplierId==="C3013945", stm=supplierId==="C8734", pico=supplierId==="C2961140";
   const catalog=new Map([chip,...devices].map(d=>[d.supplierId,d]));
   const parts:Connection[]=[];
@@ -127,12 +131,32 @@ export function standardConnections(chip:LibraryDevice, devices:LibraryDevice[],
     passive("R_CC2","C23186","CC2",ground,450,990,"5.1k");
   }
   if (mods.tvs!==false) diode("D1","C2980403",input,ground,230,1140);
-  const reg=add("U_REG","C2891839",4,[850,1350,0],n=>
-    /^(VIN|IN)$/.test(n)?input:/^(VOUT|OUT|TAB|VOUT\(TAB\))$/.test(n)?supply:n==="GND" || n==="ADJ(GND)"?ground:"NC");
-  requireNets(reg,{[input]:1,GND:1,[supply]:2});
-  for (const [side,net,x] of [["IN",input,530],["OUT",supply,1170]] as const) {
-    passive("C_"+side+"1","C440198",net,ground,x,1450,"10uF");
-    passive("C_"+side+"2","C14663",net,ground,x,1250,"100nF");
+  if(mods.regulator==="AP63203") {
+    if(!s3) throw Error("低热耗方案目前只适用于 ESP32-S3 标准板。");
+    // Diodes DS41326 表 2，固定 3.3 V。FB 采样滤波后的输出，BST 电容接 SW。
+    const names=["FB","EN","VIN","GND","SW","BST"],nets=[supply,input,input,ground,"BUCK_SW","BUCK_BST"];
+    const reg=add("U_REG","C780769",6,[850,1350,0],(name,p)=>{
+      const i=Number(p.pinNumber)-1;
+      if(names[i]!==name) throw Error("AP63203 引脚定义变化，需重新核对。");
+      return nets[i]!;
+    });
+    requireNets(reg,{[input]:2,GND:1,[supply]:1,BUCK_SW:1,BUCK_BST:1});
+    passive("C_IN1","C440198",input,ground,970,1350,"10uF",90);
+    passive("C_IN2","C14663",input,ground,1060,1350,"100nF",90);
+    passive("C_BST","C14663","BUCK_BST","BUCK_SW",825,1465,"100nF");
+    // SW 接面向自举电容的近端，缩小开关节点，避免绕到电感背面。
+    passive("L1","C6808101","BUCK_SW",supply,850,1620,"3.9uH",270);
+    for(const i of [1,2]) passive("C_OUT"+i,"C97972",supply,ground,1050,1450+i*155,"22uF");
+    for(const [id,v] of [["C6808101","3.9uH"],["C97972","22uF"]] as const)
+      if(catalog.get(id)?.attributes?.Value!==v) throw Error("降压器配套件标称值核验失败 "+id);
+  } else {
+    const reg=add("U_REG","C2891839",4,[850,1350,0],n=>
+      /^(VIN|IN)$/.test(n)?input:/^(VOUT|OUT|TAB|VOUT\(TAB\))$/.test(n)?supply:n==="GND" || n==="ADJ(GND)"?ground:"NC");
+    requireNets(reg,{[input]:1,GND:1,[supply]:2});
+    for (const [side,net,x] of [["IN",input,530],["OUT",supply,1170]] as const) {
+      passive("C_"+side+"1","C440198",net,ground,x,1450,"10uF");
+      passive("C_"+side+"2","C14663",net,ground,x,1250,"100nF");
+    }
   }
   if (mods.powerLed!==false) {
     passive("R_PWR","C21190",supply,"PWR_A",240,1510,"1k");
@@ -140,13 +164,13 @@ export function standardConnections(chip:LibraryDevice, devices:LibraryDevice[],
   }
   if (pico) return shiftLayout();
 
-  function button(id:string,net:string,x:number) {
+  function button(id:string,net:string,x:number,y=300) {
     // TS-1187A 顶视图：长边水平时上下两行各为一组常通端子。
     const pads=catalog.get("C21262538")?.footprint.pads;
     if (!pads || pads.length!==4 || pads.some(p=>Math.abs(Math.abs(p.y)*.0508-3.7)>.15 || Math.abs(p.x)<100))
       throw Error("未核实 TS-1187A 的触点方向。");
     const row=new Map(pads.map(p=>[p.padNumber,p.y>0?net:ground]));
-    const c=add(id,"C21262538",4,[x,300,0],(_,p)=>row.get(p.pinNumber) ?? "NC");
+    const c=add(id,"C21262538",4,[x,y,0],(_,p)=>row.get(p.pinNumber) ?? "NC");
     requireNets(c,{[net]:2,GND:2});
   }
   function header(id:string,nets:string[],x:number,y:number) {
@@ -174,6 +198,13 @@ export function standardConnections(chip:LibraryDevice, devices:LibraryDevice[],
     passive("C_MCU","C14663",supply,ground,1540,y,"100nF",90);
     passive("R_BOOT","C25804",supply,"IO0",2520,815,"10k");
     button("SW_BOOT","IO0",2490);
+    // 复用已核对的按键几何及上拉电阻。IO4/5 也连到 J_IO，必须作为输入使用。
+    for(let i=1;i<=buttons;i++) {
+      const x=i===1?1840:360;
+      const net=gpio[i-1]!;
+      button("SW_USER"+i,net,x,i===1?300:200);
+      passive("R_USER"+i,"C25804",supply,net,x,i===1?520:360,"10k");
+    }
     header("J_IO",gpio,1430,780);
     header("J_PWR",[input,supply,ground,ground],840,430);
     header("J_UART",[supply,"RXD0","TXD0",ground],2830,1320);

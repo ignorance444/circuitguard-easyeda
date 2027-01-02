@@ -107,7 +107,10 @@ export function chatHistory(records) {
       current ??= {id:crypto.randomUUID(),messages:[],archived:false};
       const message = {text:clean(text),user,reply};
       if (user && lookup?.images?.length) message.imageCount=Math.min(4,lookup.images.length);
-      if (!user && Array.isArray(lookup?.presets)) message.presets=lookup.presets.slice(0,3);
+      if (!user && Array.isArray(lookup?.presets)) {
+        message.presets=lookup.presets.slice(0,3);
+        if(typeof lookup.presetIntent==="string") message.presetIntent=clean(lookup.presetIntent.slice(0,1200));
+      }
       if (!user && lookup?.libraryReport) {
         message.libraryReport=clean(lookup.libraryReport);
         message.libraryCount=lookup.libraryCount;
@@ -118,7 +121,7 @@ export function chatHistory(records) {
       current.time = Date.now();
       remember(current);
     },
-    update(order,designText,projectDir,meta) {
+    update(order,designText,projectDir,meta,planIntent) {
       if (!current) return;
       if (projectDir && current.projectDir && key(current.projectDir)!==key(projectDir)) {
         // 改版保留上版的对话快照，后续消息属于新工程。
@@ -130,6 +133,7 @@ export function chatHistory(records) {
       }
       current.order=order;
       current.designText=clean(designText);
+      current.planIntent=designText && typeof planIntent==="string" ? clean(planIntent.slice(0,1200)) : undefined;
       if (projectDir) {
         current.projectDir=projectDir;
         if (meta || !current.group) describe(current,meta);

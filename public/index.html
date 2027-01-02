@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#F7F8FA">
 <title>CircuitGuard Studio</title>
 <link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/revision.css">
 <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -55,7 +56,7 @@
     <div id="messages" role="log"></div>
   </section>
   <div id="bottom">
-    <div id="samples" hidden><small>试试范例</small><button>GPIO 实验板</button><button>I²C 存储板</button><button>555 定时器</button></div>
+    <div id="samples" hidden><small>试试范例</small><button>GPIO 实验板</button><button>I²C 存储板</button><button>多接口底板</button><button>555 定时器</button></div>
     <div id="speechHint" role="status"></div>
     <div class="composer">
       <div id="attachments" class="thumbnails"></div>
@@ -65,7 +66,7 @@
         <button id="addImage" title="添加图片，也可粘贴或拖入（最多 4 张，每张 6 MB）"><i data-icon="photo"></i>图片</button>
         <button data-open><i data-icon="folder"></i>打开工程</button>
         <label id="wishMode" title="开启后，发送明确的制作需求将直接生成独立工程"><input type="checkbox" role="switch" id="direct" checked><span id="modeLabel">许愿直出</span></label>
-        <label id="fineMode" title="精工使用高推理档位，关闭使用中档。建板始终执行完整审查"><input type="checkbox" role="switch" id="fine" checked>精工</label>
+        <label id="fineMode" title="默认自动选择快速或标准模式，精工使用高推理档位。位号与板框查询直接回读工程，建板仍执行完整审查"><input type="checkbox" role="switch" id="fine">精工</label>
         <button id="build" hidden class="primary" title="确认当前需求并新建独立工程">生成工程</button>
         <button id="stop" hidden>停止生成</button>
         <button id="mic" aria-label="说话输入" aria-pressed="false" title="说话输入"><i data-icon="mic"></i></button>
@@ -73,7 +74,7 @@
       </div>
     </div>
     <details id="advanced">
-      <summary><i data-icon="sliders"></i>板子规格与工艺 <small id="brief"></small></summary>
+      <summary><i data-icon="sliders"></i><span id="orderLabel">板子规格与工艺</span> <small id="brief"></small></summary>
       <form id="options"></form>
       <p id="sizeHint" role="status"></p>
     </details>
@@ -81,7 +82,7 @@
   <aside id="preview" aria-label="电路板预览">
     <div class="views">
         <button data-view="hero">3D 示例</button><button data-view="sample">工艺样板</button>
-        <button class="limit" title="显示或隐藏 100×100 mm 嘉立创免费打样参考框" hidden>100²</button>
+        <button class="limit" title="显示或隐藏 100 × 100 mm 参考框" hidden>100²</button>
       </div>
     <button id="expand" aria-controls="bench">
       <span class="row"><strong id="previewTitle">空板预览</strong>放大<i data-icon="external"></i></span>
@@ -93,6 +94,7 @@
     <div class="metrics" hidden>
       <button class="renderEda" aria-pressed="false">实图渲染</button>
       <button id="inventory"></button><button id="checkChip"></button><button id="simChip"></button>
+      <div class="rev-actions"><button data-parts-edit>增删器件</button><button data-compare>改版对比</button></div>
     </div>
   </aside>
 </main>
@@ -117,7 +119,7 @@
     <div id="canvas">
       <div class="views">
         <button data-view="hero">3D 示例</button><button data-view="sample">工艺样板</button>
-        <button class="limit" title="显示或隐藏 100×100 mm 嘉立创免费打样参考框" hidden>100²</button>
+        <button class="limit" title="显示或隐藏 100 × 100 mm 参考框" hidden>100²</button>
       </div>
       <canvas id="pcb" role="img" aria-label="工程预览" hidden></canvas>
       <svg id="sampleBoard" role="img" aria-label="工艺示例"></svg>
@@ -153,10 +155,13 @@
   <div class="row actions">
     <button class="primary" id="drc" disabled><i data-icon="shield"></i>重新检查 DRC</button>
     <button id="simulate" disabled>仿真预检</button>
+    <button data-parts-edit>增删器件</button><button data-compare>改版对比</button>
     <button id="download" disabled><i data-icon="download"></i>导出清单</button>
+    <button id="manufacture" disabled title="在独立副本复验后导出 Gerber、钻孔、坐标和 BOM">导出制造文件</button>
     <button id="openEda" disabled><i data-icon="external"></i>在嘉立创 EDA 中打开</button>
     <button data-open>打开工程</button>
   </div>
+  <div id="manufacturingFiles" role="status" hidden></div>
 </dialog>
 <div id="shade" hidden></div>
 <dialog id="drawer" aria-labelledby="panelTitle">

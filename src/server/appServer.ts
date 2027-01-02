@@ -2,11 +2,12 @@ import { codexStatus, validateImages, chatEffort } from "../agent/codexBridge.ts
 import { studioChat } from "../agent/studioChat.ts";
 import { scanArchive, archiveLegacy } from "../toolkit/boardArchive.ts";
 import { calcTraceWidth, calcImpedance, calcWidthForImpedance, type TraceWidthParams, type ImpedanceParams, type WidthForImpedanceParams } from "../toolkit/pcbCalculators.ts";
-import { runPreflight } from "../sim/electricalPreflight.ts";
+import { runBoardSimulation } from "../sim/boardSimulator.ts";
 import { trackProgress, type ProgressEvent } from "../progress.ts";
 import { createServer, type IncomingMessage } from "node:http";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { bomRows } from "../toolkit/bom.ts";
 import { projectPath, requireCliProject } from "../parser/projectImporter.ts";
 export { projectPath };
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -15,13 +16,17 @@ import { detectChipQueries, lookupDevicesViaCli } from "../cli/libraryLookup.ts"
 import { enrichDoctorStatus, type EdaManager } from "../cli/edaManager.ts";
 import { runDrcOnTempCopy, runFormatAudit, type ExpectedBoard } from "../cli/drcRunner.ts";
 import { renderEda } from "../cli/renderEda.ts";
+import { exportManufacturing } from "../cli/manufacturing.ts";
 import { semanticDiff, type Locks } from "../diff/semanticDiff.ts";
+import { compareProject } from "../diff/visualDiff.ts";
 import { inspectProject, inspectSchematic } from "../semantic/inspectBoard.ts";
 import { parseWish } from "../wish/wishParser.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const assets = new Map([["/", "index.html"], ["/index.html", "index.html"], ["/styles.css", "styles.css"], ["/app.js", "app.js"], ["/studioStatus.js","studioStatus.js"], ["/projectChecks.js", "projectChecks.js"], ["/markdown.js", "markdown.js"], ["/viewer.js", "viewer.js"], ["/canvas.js", "canvas.js"]]);
 assets.set("/chatHistory.js","chatHistory.js");
+assets.set("/revision.js","revision.js");
+assets.set("/revision.css","revision.css");
 const examples = [
   { name: "LaserTimer-555-V1", projectDir: resolve(root, "../LaserTimer-555-V1/project") },
   { name: "V5-Poured", projectDir: resolve(root, "../video-shoot/LaserTimer-555-V5-Poured/project") },
@@ -54,7 +59,7 @@ async function body(req: IncomingMessage, chat:boolean) {
 function locks(value: unknown): Locks {
   const data = object(value ?? {});
   for (const [key, v] of Object.entries(data)) {
-    if (key === "holes" ? typeof v !== "boolean" :
+    if (key === "holes" || key === "outline" ? typeof v !== "boolean" :
       !["designators", "nets"].includes(key) || !Array.isArray(v) || v.some(item => typeof item !== "string"))
       throw new Error("锁保护参数无效。");
   }
@@ -153,18 +158,15 @@ export function createAppServer(manager?: EdaManager) {
         }
         if (path === "/api/project/export-bom") {
           const board = await inspectProject(await projectPath(url.searchParams.get("projectDir")), url.searchParams.get("pcbUuid") ?? undefined);
-          const rows = board.components.map(c => ({
-            designator: c.designator ?? "", device: c.deviceName ?? "", footprint: c.footprintName ?? c.footprint ?? "",
-            source: board.source, status: "未核验",
-          }));
+          const rows = bomRows(board);
           if (url.searchParams.get("format") === "json") {
             res.setHeader("Content-Disposition", 'attachment; filename="CircuitGuard-BOM.json"');
             return json(rows);
           }
           res.setHeader("Content-Disposition", 'attachment; filename="CircuitGuard-BOM.csv"');
           res.setHeader("Content-Type", "text/csv; charset=utf-8");
-          return res.end("\uFEFF位号,器件,封装,来源,状态\r\n" + rows.map(row => Object.values(row)
-            .map(cell => csvCell(String(cell))).join(",")).join("\r\n"));
+          return res.end("\uFEFF位号,器件,封装,标称值,制造商,制造商料号,供应商,供应商料号,数量,来源,状态\r\n" +
+            rows.map(row=>Object.values(row).map(cell=>csvCell(String(cell))).join(",")).join("\r\n"));
         }
       }
       if (req.method === "POST") {
@@ -208,7 +210,8 @@ export function createAppServer(manager?: EdaManager) {
           // 对话只推送当前工作和独立的模型状态，副本内部记录留在最终报告。
           const stage = (step:string|null) => { if (step) send("progress",{step,status:"start"}); };
           return json(await studioChat(data,path.endsWith("build-from-wish"),controller.signal,stage,lastCheck,
-            (dir,expected)=>checkCopy(dir,()=>{},controller.signal,expected),state=>send("ai",state),lookupLibrary));
+            (dir,expected)=>checkCopy(dir,()=>{},controller.signal,expected),state=>send("ai",state),lookupLibrary,
+            selection=>send("preview",{selection})));
         }
         if (path === "/api/wish/parse" || path === "/api/wish/plan-stream") {
           if (typeof data.text !== "string") throw new Error("请填写中文需求。");
@@ -220,9 +223,21 @@ export function createAppServer(manager?: EdaManager) {
         if (pcbUuid !== undefined && typeof pcbUuid !== "string") throw new Error("PCB 标识无效。");
         if (path === "/api/project/simulate" || path === "/api/project/simulate-stream") {
           progress("读取工程网表");
-          const board = await inspectProject(await projectPath(data.projectDir), pcbUuid);
-          if (!board.pcbCount) throw new Error("原理图或工程摘要没有 PCB 焊盘网表，无法执行电气预检。");
-          return json(await runPreflight(board,progress));
+          return json(await runBoardSimulation(await projectPath(data.projectDir),pcbUuid,progress));
+        }
+        if(path==="/api/project/compare")return json(await compareProject(data.after,data.before));
+        if(path==="/api/project/part-library"){
+          const code=typeof data.code==="string"?data.code.toUpperCase().trim():"";
+          if(!/^C\d{4,12}$/.test(code))throw Error("请填写准确的立创 C 编号。");
+          const abort=new AbortController();
+          res.once("close",()=>abort.abort());
+          const result=await lookupLibrary([code],{limit:1,signal:abort.signal});
+          const items=result.items.filter(d=>d.supplierId===code);
+          const d=items[0];
+          if(!d || items.length!==1 || !d.symbol.pins?.length || !d.footprint.pads?.length)
+            throw Error(result.reason || "缺少可核验的符号或焊盘，请检查料号和嘉立创连接。");
+          return json({code,title:d.manufacturerId || d.displayTitle,footprint:d.footprintTitle,
+            value:d.attributes?.Value,pins:d.symbol.pins.map(p=>({num:p.pinNumber,name:p.pinName})),pads:d.padCount});
         }
         if (path === "/api/project/diff") {
           const a = await inspectProject(await projectPath(data.before));
@@ -237,11 +252,17 @@ export function createAppServer(manager?: EdaManager) {
         if (path === "/api/project/inspect") {
           const snapshot=await inspectProject(await projectPath(data.projectDir), pcbUuid);
           // Canvas 直接消费端点；按需省去重复路径字符串与包围盒，兼容旧调用方。
-          if (data.compact===true) return json({...snapshot,traces:snapshot.traces.map(t=>
+          if (data.compact===true) return json({...snapshot,footprintGeometry:undefined,traces:snapshot.traces.map(t=>
             [t.layerId,t.startX,t.startY,t.endX,t.endY,t.width,t.netName,t.id])});
           return json(snapshot);
         }
         if (path === "/api/project/format-validate") return json(await runFormatAudit(await requireCliProject(data.projectDir)));
+        if (path === "/api/project/manufacturing") {
+          if (checking) return json({error:"副本任务正在进行，请稍后再试。"},409);
+          checking = requireCliProject(data.projectDir).then(dir=>exportManufacturing(dir,pcbUuid,manager));
+          try { return json(await checking); }
+          finally { checking = undefined; }
+        }
         if (path === "/api/project/render-eda") {
           if (checking) return json({error:"副本任务正在进行，请稍后再试。"},409);
           checking = requireCliProject(data.projectDir).then(dir=>renderEda(dir,pcbUuid,manager));

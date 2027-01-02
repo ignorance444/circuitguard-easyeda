@@ -70,6 +70,7 @@ function completeness(d:LibraryDevice) {
 
 const emptyJson = /Unexpected end of JSON input|Failed to execute ['"]json['"]|INVALID_JSON|empty (?:JSON|response)|JSON 空响应/i;
 const network = /failed to fetch|fetch failed|network|ECONNRESET|EAI_AGAIN|网络/i;
+const commandSpaceMissing = /\bcommand-space-missing\b/i;
 const permanent = /UNSUPPORTED|全离线|缺少必传参数|INVALID_ARGUMENT|销毁|AbortError|ABORT_ERR|取消/i;
 const errorDetail = (error:unknown)=>String((error as {code?:string})?.code ?? "")+" "+String(error);
 
@@ -154,8 +155,11 @@ for (const query of words) {
     const p = dev.property || {}, other = p.otherProperty || {};
     const supplierId = p.supplierId || other["Supplier Part"] || "";
     if (exact && supplierId!==query) continue;
-    const sym = await geometry(eda.lib_Symbol,dev.association?.symbol,d.symbol,"pins",row);
-    const fp = await geometry(eda.lib_Footprint,dev.association?.footprint,d.footprint,"pads",row);
+    // 两份只读几何各自校验关联库和 UUID，避免符号、封装串行等待。
+    const [sym,fp]=await Promise.all([
+      geometry(eda.lib_Symbol,dev.association?.symbol,d.symbol,"pins",row),
+      geometry(eda.lib_Footprint,dev.association?.footprint,d.footprint,"pads",row)
+    ]);
     // getGeometry 对合并焊盘只返回外包框。按图元 ID 和焊盘号取回同一封装的实际轮廓。
     if (supplierId==="C165948" && fp.data?.some(p=>p.shape==="POLYGON")) {
       try {
@@ -257,7 +261,8 @@ export async function lookupDevicesViaCli(queries:string[], options:LookupOption
     try { groups = await querySession(all,limit,signal); }
     catch (error) {
       const detail = errorDetail(error);
-      if (signal?.aborted || permanent.test(detail) || !(emptyJson.test(detail) || network.test(detail))) throw error;
+      if (signal?.aborted || permanent.test(detail) ||
+          !(emptyJson.test(detail) || network.test(detail) || commandSpaceMissing.test(detail))) throw error;
       await delay(500,undefined,{signal});
       signal?.throwIfAborted();
       groups = await querySession(all,limit,signal);
@@ -286,6 +291,7 @@ export async function lookupDevicesViaCli(queries:string[], options:LookupOption
     if (/销毁/.test(message)) return offline(message);
     if (signal?.aborted) return offline("查库已取消");
     if (/UNSUPPORTED|全离线/i.test(detail)) return offline("全离线不支持查库，或当前环境不支持该接口");
+    if (commandSpaceMissing.test(detail)) return offline("嘉立创无头会话的命令空间尚未就绪，重试后仍无法查库。请稍后再试。");
     if (emptyJson.test(detail)) return offline("嘉立创器件库服务暂时返回空响应，已自动重试仍未成功。请稍后再试，或直接指定具体 C 编号。");
     if (/TIMEOUT|timed out|超时/i.test(detail)) return offline("嘉立创 CLI 查库超时");
     if (network.test(detail)) return offline("嘉立创器件库网络连接失败，请稍后重试");

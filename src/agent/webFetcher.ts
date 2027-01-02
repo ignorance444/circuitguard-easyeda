@@ -10,8 +10,13 @@ export interface ReferencePage {
 
 export function extractUrls(text:string) {
   const urls=new Set<string>();
-  for (const [url] of text.matchAll(/https?:\/\/[^\s<>"'「」、，。！？；：）】]+/gi)) {
-    urls.add(url.replace(/[.,;!?)\]]+$/,"").replace(/^(https?:\/\/\[[a-f\d:]+)$/i,"$1]"));
+  for (const [url] of text.matchAll(/https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+/gi)) {
+    let end=url.length;
+    const balance=(open:string,close:string)=>url.split(close).length-url.split(open).length;
+    let round=balance("(",")"), square=balance("[","]");
+    while (end && (/[.,;!?]/.test(url[end-1]!) || url[end-1]===")" && round-- > 0 ||
+      url[end-1]==="]" && square-- > 0)) end--;
+    urls.add(url.slice(0,end));
     if (urls.size===3) break;
   }
   return [...urls];
@@ -149,10 +154,11 @@ async function page(raw:string,parent?:AbortSignal,origin?:string):Promise<Refer
   }
 }
 
-export async function fetchReferencePages(urls:string[],signal?:AbortSignal) {
+export async function fetchReferencePages(urls:string[],signal?:AbortSignal,followLinks=true) {
   signal?.throwIfAborted();
   const roots=[...new Set(urls)].slice(0,3);
   const pages=await Promise.all(roots.map(url=>page(url,signal)));
+  if (!followLinks) return pages;
   const seen=new Set([...roots,...pages.map(p=>p.url)]);
   const links=[...new Set(pages.flatMap(p=>p.links))].filter(u=>!seen.has(u)).slice(0,2);
   return pages.concat(await Promise.all(links.map(u=>page(u,signal,new URL(u).origin))));

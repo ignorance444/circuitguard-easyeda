@@ -1,0 +1,80 @@
+.rev-actions { display:grid;grid-template-columns:1fr 1fr;gap:7px;width:100%;margin-top:5px }
+.metrics .rev-actions button { border:1px solid #d5e4e5;background:#f8fbfb;border-radius:8px;padding:7px }
+.metrics .rev-actions [data-compare] { color:white;background:#107c74;border-color:#107c74 }
+.metrics .rev-actions [data-compare]:hover:enabled { background:#06675e }
+#bench .actions { flex-wrap:wrap }
+.rev-dialog { padding:0 24px 20px }
+.rev-dialog::backdrop { background:#0b1b314d;backdrop-filter:blur(3px) }
+.rev-dialog input:not([type=checkbox]),.rev-dialog select { border:1px solid #dbe1e7;padding:9px 12px;min-width:0;background:#fff;outline-color:var(--green) }
+.rev-dialog button:not(.primary) { border-color:var(--line);padding:8px 14px }
+.rev-dialog button:hover:not(:disabled):not(.primary) { background:#edf6f6 }
+.rev-title { display:flex;align-items:center;gap:15px;min-height:66px;border-bottom:1px solid var(--line);margin-bottom:15px }
+.rev-title span { color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
+.rev-title button[data-dismiss] { font-size:22px;border:none;line-height:1;margin-left:auto;color:var(--muted) }
+.rev-group,.rev-scale { display:flex;gap:3px;align-items:center;border-radius:10px;background:#eef2f5;padding:3px }
+.rev-group button[aria-pressed],.rev-scale button { font-size:13px;border:0;padding:6px 17px;border-radius:7px }
+.rev-group button[aria-pressed=true] { background:white;color:#077a70;box-shadow:0 1px 4px #1d394222;font-weight:600 }
+#rev-edit { width:min(100%,475px);height:100%;overflow:auto }
+#rev-edit .rev-group button { flex:1;border:0 }
+#rev-edit input,#rev-edit select { width:100% }
+#rev-edit label { display:block;margin:18px 0 6px;font-weight:500 }
+#rev-lib,#rev-links { border-radius:9px;background:#f2f7f8;padding:12px;font-size:13px;margin:12px 0;overflow-wrap:anywhere }
+#rev-edit #rev-pins label { display:grid;grid-template-columns: minmax(85px,1fr) minmax(110px,1.4fr);align-items:center;margin:0;gap:15px;overflow-wrap:anywhere }
+#rev-pins { display:grid;gap:8px;max-height:36vh;overflow:auto;margin:18px 0 10px }
+.rev-bottom { border-top:1px solid var(--line);margin-top:20px;padding:15px 0 }
+#rev-error { color:#a43b2e }
+#rev-use { width:100%;margin:10px 0 }
+#rev-diff { margin:auto;width:min(1500px,96vw);height:min(930px,94dvh);border-radius:18px;overflow:auto }
+#rev-diff[open] { display:flex;flex-direction:column }
+#rev-diff .rev-title { flex:none }
+.rev-source,.rev-tools,.rev-key { display:flex;align-items:center;gap:12px;flex-wrap:wrap }
+.rev-source label { font-weight:600 }
+#rev-base { flex:1;font-size:13px;min-width:180px }
+#rev-status:not(:empty) { margin:20px 0;padding:18px;background:var(--soft);border-radius:10px }
+#rev-view { display:flex;flex:1;min-height:470px;flex-direction:column }
+.rev-tools { margin:15px 0;font-size:13px }
+.rev-tools input { accent-color:#087e74 }
+.rev-tools #rev-layer { width:auto;min-width:128px;padding:7px 12px }
+.rev-tools label { white-space:nowrap }
+.rev-tools .rev-scale #rev-fit { min-width:64px }
+.rev-dialog .rev-tools label input { width:auto }
+.rev-dialog:has(#rev-view[hidden]) { height:auto!important;min-height:220px }
+#rev-boards figure>div svg { max-height:100%;max-width:100% }
+.rev-tools .rev-scale { margin-left:auto }
+.rev-tools .rev-group button,.rev-tools .rev-scale button { border:0;padding:6px 14px }
+.rev-main { display:grid;grid-template-columns:minmax(0,1fr) 245px;gap:15px;flex:1;min-height:290px }
+#rev-boards { display:grid;gap:10px;min-height:0;touch-action:none;user-select:none }
+#rev-boards[data-mode=split] { grid-template-columns:repeat(2,minmax(0,1fr)) }
+#rev-boards figure { margin:0;background:#10252a;border-radius:13px;display:flex;flex-direction:column;min-width:0;overflow:hidden }
+#rev-boards figcaption,#rev-boards footer { color:#adcbcf;display:flex;gap:10px;justify-content:space-between;align-items:center;padding:13px 17px;font-size:12px }
+#rev-boards figcaption b { color:#effafa;font-size:14px }
+#rev-boards footer { justify-content:center;border-top:1px solid #ffffff10 }
+#rev-boards figure>div { flex:1;position:relative;overflow:hidden;min-height:0;background:radial-gradient(#264144 1px, transparent 1px) 0 0/16px 16px }
+#rev-boards svg { position:absolute;inset:0;width:100%;height:100%;cursor:grab }
+#rev-boards svg:active { cursor:grabbing }
+.rev-report { border:1px solid var(--line);border-radius:13px;overflow:hidden;display:flex;flex-direction:column }
+#rev-total { font-weight:600;background:#f7f9fb;padding:13px 16px;border-bottom:1px solid var(--line) }
+#rev-list { padding:3px 11px 15px;overflow:auto }
+#rev-list h3 { font-size:12px;font-weight:500;color:#637482;margin:14px 6px 6px }
+#rev-list button { display:block;text-align:left;width:100%;padding:9px 10px;white-space:normal;overflow-wrap:anywhere;border:1px solid transparent }
+#rev-list button[aria-pressed=true] { border-color:#81c6c0;background:#eaf7f5 }
+#rev-list strong { font-size:13px;font-weight:600 }
+#rev-list small { display:block;margin-top:2px }
+#rev-list strong:before,.rev-key span:before { display:inline-block;margin-right:7px;width:9px;height:9px;border-radius:50%;background:#95a4b3;content:"" }
+#rev-list .added strong:before,.rev-key span:first-child:before { background:#17bc8c }
+#rev-list .removed strong:before,.rev-key span:nth-child(2):before { background:#fa7266 }
+#rev-list .changed strong:before,.rev-key span:nth-child(3):before { background:#edae2c }
+#rev-list .net strong:before { border-radius:2px;background:#4e8ac2 }
+.rev-key { font-size:12px;color:#344957;margin:14px 0 6px;gap:18px }
+.rev-key small { margin-left:auto }
+@media (max-width:950px) {
+ #rev-diff { padding:0 14px 14px }
+ #rev-view { min-height:690px }
+ .rev-main { grid-template-columns:1fr;grid-template-rows: minmax(360px,1fr) 170px }
+ #rev-list { display:flex;align-items:flex-start;overflow:auto }
+ #rev-list h3 { display:none }
+ #rev-list button { width:195px }
+ #rev-boards figcaption,#rev-boards footer { flex-wrap:wrap;padding:8px }
+ .rev-tools { gap:5px }
+ .rev-key small { display:none }
+}

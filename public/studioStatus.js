@@ -16,11 +16,11 @@ export function aiIndicator({state,model,reason}) {
     title:model+" · "+(reason || detail)};
 }
 
-export function buildHint({sending,direct,designText,mode}) {
+export function buildHint({sending,direct,designText,mode,partEdit=false}) {
   if (sending) return "当前任务仍在进行，请等待或先停止。";
   if (direct) return "许愿直出已开启，发送制作需求即可自动建板。";
   if (!designText) return "还没有待建方案，请先描述要制作的电路。";
-  if (mode!=="gpt") return "生成工程需要本地 GPT，请在设置里启用。";
+  if (!partEdit && mode!=="gpt") return "生成工程需要本地 GPT，请在设置里启用。";
   return "";
 }
 
@@ -36,6 +36,7 @@ export function progressSummary(path,result) {
   }
   if (path!=="chat/stream") return "检查结束";
   if (result.blocked) return "超出设计范围";
+  if (result.mode==="facts") return "本地工程回读";
   if (result.mode==="calculator") return "已计算线宽";
   if (result.mode==="offline") return "使用离线规则";
   return result.planned ? "已整理方案" : "已分析";

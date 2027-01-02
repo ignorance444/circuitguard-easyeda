@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { mcuStarter } from "./mcuStarterBuilder.ts";
 import { datasheet } from "../cli/libraryLookup.ts";
+import { annotateReserved } from "./intentionalPins.ts";
+import { addGroundPlanes } from "./groundPlane.ts";
 
 import { createBoardDirectory, validateGeneratedProject, type ArchiveOptions } from "./boardArchive.ts";
 export { defaultOutputRoot, validateOutputRoot } from "./boardArchive.ts";
@@ -49,7 +51,7 @@ export async function intakeCheck(file:string, signal?:AbortSignal) {
 }
 
 // 只接受声明式设计。禁用客户端库、生成器入口和自定义输出路径。
-type Starter = ReturnType<typeof mcuStarter>;
+type Starter = ReturnType<typeof mcuStarter> & {preserveBlankValues?:ReadonlySet<string>};
 export function parseDesign(raw:string, device?:Starter["device"], companions:Starter["device"][]=[]) {
   const d = report("design.json",raw.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi,""));
   function check(item:unknown,depth=0) {
@@ -114,7 +116,9 @@ export async function buildProject(raw:string|Starter, signal?:AbortSignal, outp
       const d=devices.find(d=>d.supplierId===part.supplierId);
       if (!d) continue;
       if (d.mountingHoles) part.footprint.mountingHoles=d.mountingHoles;
-      part.verifiedAttributes=Object.fromEntries(Object.entries({...d.attributes,
+      const value=raw.preserveBlankValues?.has(part.id)?undefined:d.attributes?.Value;
+      part.verifiedAttributes=Object.fromEntries(Object.entries({...d.attributes,Value:value,
+        Name:value || d.manufacturerId,
         Manufacturer:d.manufacturer,"Manufacturer Part":d.manufacturerId,Supplier:d.supplier,
         "Supplier Part":d.supplierId,Datasheet:datasheet(d.datasheetUrl),"3D Model Title":d.model3D,
       }).filter(([,v])=>typeof v==="string" && v));
@@ -130,6 +134,12 @@ export async function buildProject(raw:string|Starter, signal?:AbortSignal, outp
     if (typeof raw!=="string") await writeFile(join(dir,"library.json"),JSON.stringify(raw.device,null,2),{flag:"wx"});
     if (companions.length) await writeFile(join(dir,"companions.json"),JSON.stringify(companions,null,2),{flag:"wx"});
     const log = await run("build",["--design",file,"--dir",projectDir,"--report",join(dir,"build.json")],signal,dir);
+    if(typeof raw!=="string" && companions.length) {
+      const codes=new Map<string,string>(design.parts.map((p:{id:string;supplierId:string})=>[p.id,p.supplierId]));
+      await annotateReserved(projectDir,raw.expected,codes,[raw.device,...companions]);
+      if(codes.get("U1")==="C3013945" || ["C718237","C718241","C2883729"].includes(codes.get("J1")??""))
+        await addGroundPlanes(projectDir,design.board);
+    }
     await writeFile(join(dir,"board-meta.json"),JSON.stringify(meta,null,2),{flag:"wx"});
     return {projectDir,file,log,meta};
   } catch (e) {

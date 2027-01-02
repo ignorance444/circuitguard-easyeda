@@ -1,4 +1,5 @@
 import { designRules } from "../toolkit/designRules.ts";
+import { sensors } from "../toolkit/sensor.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { BoardSnapshot } from "../semantic/inspectBoard.ts";
@@ -79,6 +80,12 @@ export function electricalPreflight(board: BoardSnapshot) {
     if (pad.componentId===null && mechanical.has(pad.padElementId)) continue;
     const label = pad.componentId && ids.get(pad.componentId);
     if (!pad.net) {
+      const code=components.find(c=>c.id===pad.componentId)?.properties.key.supplierId;
+      const pin=sensors.find(s=>s.code===code)?.pins[Number(pad.padNumber)-1];
+      if(pin==="NC" || pin==="EP"){
+        add("info","传感器保留脚",label+"."+pad.padNumber+" "+pin+" 已悬空","按手册保持无电气连接。",...(label?[label]:[]));
+        continue;
+      }
       add("info","未分配网络的焊盘",(label || "独立焊盘")+" "+(pad.padNumber || pad.padElementId),
         "确认是否有意留空。",...(label ? [label] : []));
       continue;

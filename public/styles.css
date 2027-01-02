@@ -113,6 +113,22 @@ aside { flex: none; overflow-y: auto }
 .quality b.pass { color: #066955; background: #def5ef }
 .quality b.warn { color: #905100; background: #fff1d9 }
 .quality b.fail { color: #a32e36; background: #ffe5e8 }
+.postChecks { background: white; font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
+.postChecks > summary { padding: 4px 0 }
+.postChecks > summary b { margin-left: auto }
+.postChecks strong { color: var(--ink); padding: 0 }
+.postChecks section div { margin-top: 7px }
+.postChecks .advice { display: block; color: #935215 }
+.postChecks .waveGrid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(255px,100%),1fr)); gap: 12px; margin: 14px 0 10px }
+.postChecks figure { margin: 0; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: #fafcfd }
+.postChecks figcaption { display:flex; flex-wrap:wrap; justify-content:space-between; gap: 3px; color: var(--ink); font-weight: 600 }
+.postChecks figcaption small { font-weight: 400; font-size: 11px }
+.postChecks figure svg { display: block; width: 100%; max-height: 210px; margin-top: 6px; fill: #536579; font-size: 11px }
+.postChecks > details { border-top: 1px solid var(--line) }
+.postChecks > details summary { padding: 8px 0; font-size: 13px }
+.postChecks > details p { margin: 0 0 6px }
+.postChecks button { padding: 4px 10px; background: var(--mint); color: #12665e }
+.postChecks pre { max-height: 280px; overflow: auto; padding: 10px; background: var(--soft); font-size: 12px }
 main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative }
 header { min-height: 68px; padding: 0 22px }
 header button,.heading button { color: var(--muted); padding: 7px }
@@ -155,6 +171,8 @@ h1 { margin: 21px 0 8px; font-size: clamp(25px,2.35vw,36px); line-height: 1.4; f
 .lookup-details summary { width: fit-content; padding: 3px 0 }
 .lookup-details summary:hover,.lookup-details a,.copy-answer:hover { color: var(--green) }
 .lookup-details[open] { border-top: 1px solid var(--line); padding-top: 6px }
+.harness-trace > div { padding: 3px 10px; border-left: 2px solid var(--line); font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
+.harness-trace > .failed { color: #985221 }
 .markdown .copy-answer { margin: 4px 0 0 auto; padding: 3px 9px; font-size: 13px; color: var(--muted) }
 .copy-field { position: fixed; left: -10000px; top: 0; opacity: 0 }
 .markdown p { color: inherit }
@@ -314,12 +332,20 @@ main:has(#advanced[open]) #bottom { width: min(880px,calc(100% - var(--reserve) 
 #records :is(th,td):first-child { min-width: 4.2em }
 #records th { position: sticky; top: 0; background: var(--soft) }
 .actions button,#panels button:not(.primary) { border-color: var(--line) }
+#manufacturingFiles { padding: 12px 16px; margin-bottom: 16px; background: var(--soft); border-radius: 12px; font-size: 13px }
+#manufacturingFiles a { display: inline-block; margin: 8px 18px 0 0; color: #06766c; font-weight: 600 }
+#manufacturingFiles a:focus-visible { outline: 2px solid var(--green); outline-offset: 3px }
 #findings article { padding: 14px 0; border-top: 1px solid var(--line) }
 #findings button { display: inline-flex; margin: 5px 5px 0 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere }
 .error strong,.progress.failed { color: var(--bad) }
 .warning strong { color: #925105 }
 .progress { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: 13px; margin-bottom: -14px }
 .progress.running { color: #087e74 }
+.selection-preview { margin: 0 0 -8px; padding: 14px 18px; border-left: 3px solid var(--green); border-radius: 0 10px 10px 0; background: #f1f9f7; font-size: 14px; line-height: 1.7 }
+.selection-preview strong { color: #08675e; font-size: 13px }
+.selection-preview p { margin: 5px 0 0; white-space: pre-line; overflow-wrap: anywhere }
+.progress-time { flex: none; font-variant-numeric: tabular-nums; color: var(--muted) }
+.progress-time:empty { display: none }
 .progress.running::before { content: ""; flex: none; width: 11px; height: 11px; border: 2px solid #baebe4; border-top-color: var(--green); border-radius: 50%; animation: spin .8s linear infinite }
 dialog { margin: 0 0 0 auto; width: min(492px,100%); max-width: 100%; height: 100%; max-height: 100%; padding: 0 24px; border: 0; color: inherit; background: white; box-shadow: -10px 0 44px #0f172a0a }
 dialog::backdrop,#shade { background: rgb(15 23 42 / 12%) }

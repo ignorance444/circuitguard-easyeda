@@ -83,6 +83,18 @@ it("批量失败逐词只补救一次，保留成功组，正常零命中不报�
   expect(await lookup()).toMatchObject({status:"ok",items:[]});
 });
 
+it.each([false,true])("渲染器命令空间未就绪只重建一次，持续失败=%s",async persistent=>{
+  const {invoke,open,close}=setup();
+  const error=Error("command space not ready in render after 20000ms (reason=command-space-missing)");
+  invoke.mockRejectedValueOnce(error);
+  if (persistent) invoke.mockRejectedValueOnce(error);
+  const result=await lookup();
+  expect(close.mock.calls).toEqual([["own1",{destroy:true}],["own2",{destroy:true}]]);
+  expect(close.mock.invocationCallOrder[0]).toBeLessThan(open.mock.invocationCallOrder[1]!);
+  if (persistent) expect(result).toMatchObject({status:"offline",reason:expect.stringMatching(/命令空间.*重试/)});
+  else expect(result).toMatchObject({status:"ok",items:[{supplierId:"C3013945"}]});
+});
+
 it("空响应耗尽只显示中文，两次会话均销毁",async()=>{
   const {api,close}=setup();
   api.get.mockRejectedValue(empty);

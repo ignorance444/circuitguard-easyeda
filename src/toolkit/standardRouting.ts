@@ -1,4 +1,5 @@
 import type { Connection } from "./standardPower.ts";
+import type { BoardSnapshot } from "../semantic/inspectBoard.ts";
 
 type Point = [number,number];
 type Pad = {net:string;x:number;y:number;w:number;h:number;through:boolean};
@@ -8,13 +9,13 @@ type Via = {net:string;at:Point;diameter:number;drill:number};
 function placedPads(parts:Connection[]):Pad[] {
   return parts.flatMap(({device,pins,place:[x,y,a]})=>device.footprint.pads!.map(p=>{
     const swap=(a+p.rotation)%180!==0;
-    return {net:pins[p.padNumber]!,x:x+(a===90?-p.y:a===270?p.y:p.x),y:y+(a===90?p.x:a===270?-p.x:p.y),
+    return {net:pins[p.padNumber]!,x:x+(a===90?-p.y:a===270?p.y:a===180?-p.x:p.x),y:y+(a===90?p.x:a===270?-p.x:a===180?-p.y:p.y),
       w:swap?p.height:p.width,h:swap?p.width:p.height,through:!!p.holeDiameter || !!p.slotSize};
   }));
 }
 
 // 两层 A*。索引的高半区为底层，盲埋孔和盘中孔均不用。
-export function routeStandard(parts:Connection[],board:{width:number;height:number}) {
+export function routeStandard(parts:Connection[],board:{width:number;height:number},previous?:BoardSnapshot,powerFirst=false) {
   const pitch=4, cols=Math.floor(board.width/pitch), rows=Math.floor(board.height/pitch), size=cols*rows;
   if (size>1_000_000) throw Error("标准模板板框超出布线范围。");
   const tracks:Track[]=[],vias:Via[]=[],pads=placedPads(parts);
@@ -28,7 +29,36 @@ export function routeStandard(parts:Connection[],board:{width:number;height:numb
     }
   }
   const nets=[...new Set(pads.map(p=>p.net))].filter(n=>n!=="NC");
-  const priority=(n:string)=>n.startsWith("USB_")?0:n.startsWith("CC")?1:n==="GND"?4:n.startsWith("+")?3:2;
+  // 保留端点、料号和位置都未改变的网络作为固定障碍，仅在其余网络运行 A*。
+  const keep=new Set<string>();
+  if(previous) {
+    const prev=new Map(previous.components.map(c=>[c.designator,c]));
+    for(const net of nets) {
+      if(net==="GND" && !previous.pours.length && parts.some(p=>p.device.supplierId==="C780769"))continue;
+      const targets=parts.flatMap(c=>c.device.footprint.pads!.filter(p=>c.pins[p.padNumber]===net)
+        .map(p=>c.id+"."+p.padNumber)).sort();
+      const old=(previous.graph.nets[net]??[]).map(p=>p.designator+"."+p.padNumber).sort();
+      if(JSON.stringify(old)!==JSON.stringify(targets)) continue;
+      if(parts.some(c=>{
+        if(!Object.values(c.pins).includes(net)) return false;
+        const old=prev.get(c.id);
+        return old?.properties.key.supplierId!==c.device.supplierId || old?.x!==c.place[0] || old?.y!==c.place[1] ||
+          ((old?.angle??0)-c.place[2])%360!==0;
+      })) continue;
+      if(!previous.traces.some(t=>t.netName===net)) continue;
+      keep.add(net);
+    }
+    for(const t of previous.traces) if(keep.has(t.netName)) {
+      if(![t.startX,t.startY,t.endX,t.endY,t.width].every(Number.isFinite) || ![1,2].includes(t.layerId))
+        throw Error("原走线缺少几何数据。");
+      tracks.push({net:t.netName,layer:t.layerId,width:t.width!,points:[[t.startX!,t.startY!],[t.endX!,t.endY!]]});
+    }
+    for(const v of previous.vias) if(keep.has(v.net)) {
+      if(!v.diameter || !v.drill) throw Error("原过孔缺少几何数据。");
+      vias.push({net:v.net,at:[v.x!,v.y!],diameter:v.diameter,drill:v.drill});
+    }
+  }
+  const priority=(n:string)=>powerFirst && n==="+3V3"?-2:n.startsWith("BUCK_")?-1:n.startsWith("USB_")?0:n.startsWith("CC")?1:n==="GND"?4:n.startsWith("+")?3:2;
   const block=new Uint8Array(2*size),noVia=new Uint8Array(size);
   const cost=new Int32Array(size*2),parent=new Int32Array(size*2);
   const index=(x:number,y:number)=>Math.round(y/pitch)*cols+Math.round(x/pitch);
@@ -96,7 +126,8 @@ export function routeStandard(parts:Connection[],board:{width:number;height:numb
   // F103 的 0.5 mm 间距焊盘在 4 mil 栅格上需用 10 mil 电源线出脚。
   const powerWidth=parts.some(p=>p.device.supplierId==="C8734")?10:12;
   for(const net of nets.sort((a,b)=>priority(a)-priority(b))) {
-    const width=net==="GND" || net.startsWith("+")?powerWidth:8;
+    if(keep.has(net)) continue;
+    const width=net==="BUCK_SW"?16:net==="GND" || net.startsWith("+")?powerWidth:8;
     block.fill(0);noVia.fill(0);
     for(const {x,y,r} of holes) obstacle(x,y,0,0,0,r+slotClearance+width/2,r+slotClearance+12+1);
     for(const p of pads) obstacle(p.x,p.y,p.w,p.h,p.through?0:1,p.net===net?0:7+width/2,20);
@@ -132,6 +163,41 @@ export function routeStandard(parts:Connection[],board:{width:number;height:numb
         }
       }
       done.push(to);
+    }
+  }
+  // 辅助过孔从接地焊盘短接到双面地铜。先按实际布线做两层净距检查，不在焊盘内打孔。
+  if(parts.some(p=>p.device.supplierId==="C780769") && !keep.has("GND")) {
+    block.fill(0);noVia.fill(0);
+    for(const p of pads) obstacle(p.x,p.y,p.w,p.h,p.through?0:1,p.net==="GND"?0:14,21);
+    for(const h of holes) obstacle(h.x,h.y,0,0,0,h.r+22,h.r+28);
+    for(const t of tracks) if(t.net!=="GND") {
+      for(let i=1;i<t.points.length;i++){
+        const [x,y]=t.points[i-1]!,[u,v]=t.points[i]!;
+        const n=Math.max(1,Math.ceil(Math.hypot(u-x,v-y)/pitch));
+        for(let j=0;j<=n;j++) obstacle(x+(u-x)*j/n,y+(v-y)*j/n,0,0,t.layer,14+t.width/2,21+t.width/2);
+      }
+    }
+    for(const v of vias) obstacle(...v.at,0,0,0,v.net==="GND"?0:27,34);
+    for(const ref of ["U_REG","C_IN1","C_OUT1","C_OUT2"]) {
+      const part=parts.find(p=>p.id===ref)!;
+      const pad=placedPads([part]).find(p=>p.net==="GND")!;
+      const [x,y]=xy(index(pad.x,pad.y));
+      let placed=false;
+      for(let d=36;d<=100 && !placed;d+=4) {
+        for(const [dx,dy] of [[1,0],[0,1],[0,-1],[-1,0],[1,1],[-1,1],[1,-1],[-1,-1]] as const) {
+          const at:Point=[x+dx*d,y+dy*d];
+          if(at[0]<36 || at[1]<36 || at[0]>board.width-36 || at[1]>board.height-36 ||
+             noVia[index(...at)] || Math.hypot(dx*d,dy*d)>105) continue;
+          let ok=true;
+          for(let s=0;s<=d;s+=pitch) if(block[index(x+dx*s,y+dy*s)]) {ok=false;break;}
+          if(!ok)continue;
+          vias.push({net:"GND",at,diameter:24,drill:12});
+          tracks.push({net:"GND",layer:1,width:12,points:[[x,y],at]});
+          obstacle(...at,0,0,0,0,34);
+          placed=true;break;
+        }
+      }
+      if(!placed)throw Error(ref+" 附近没有满足间距的散热过孔位置。");
     }
   }
   return {tracks,vias};

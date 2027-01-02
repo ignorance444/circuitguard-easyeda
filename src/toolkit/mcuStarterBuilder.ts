@@ -1,5 +1,6 @@
 import type { LibraryDevice } from "../cli/libraryLookup.ts";
 import type { BoardOverrides } from "./boardMods.ts";
+import type { BoardSnapshot } from "../semantic/inspectBoard.ts";
 import type { BoardOption } from "./popularBoards.ts";
 import { standardConnections, standardMcu } from "./standardPower.ts";
 import { routeStandard } from "./standardRouting.ts";
@@ -43,7 +44,7 @@ const supplies = [
     [["1",-39.37,0,39.37,49.213,0],["2",39.37,0,39.37,49.213,0]]),
 ];
 
-function libraryPart(device:LibraryDevice,netFor:(name:string,num:string)=>string) {
+export function libraryPart(device:LibraryDevice,netFor:(name:string,num:string)=>string) {
   const {supplierId,symbol,footprint,footprintTitle}=device;
   const pins=symbol.pins, rawPads=footprint.pads;
   if (!/^C\d{4,}$/.test(supplierId) || symbol.unit!=="10mil" || footprint.unit!=="mil" ||
@@ -115,7 +116,7 @@ function standardSchematic(parts:ReturnType<typeof libraryPart>[],pico:boolean,u
   });
   block("2. 5V 转 3.3V 稳压"+(ids.has("LED_PWR")?"与电源指示":""),[470,485+dy,1110,765+dy],{
     U_REG:[610,610+dy], C_IN1:[830,680+dy], C_IN2:[830,610+dy], C_OUT1:[1010,680+dy], C_OUT2:[1010,610+dy],
-    R_PWR:[830,540+dy], LED_PWR:[1010,540+dy],
+    R_PWR:[830,540+dy], LED_PWR:[1010,540+dy], C_BST:[610,695+dy], L1:[610,535+dy],
   });
   block("3. 主控核心与去耦",[60,60,545,465+dy],{
     U1:pico?[300,300]:[230,240], C_MCU:[450,240], C_MCU1:[450,360], C_MCU2:[450,280],
@@ -130,6 +131,13 @@ function standardSchematic(parts:ReturnType<typeof libraryPart>[],pico:boolean,u
     R_PC13:[840,140], LED_PC13:[1020,140],
   },pico?"当前模板未配置调试与扩展接口":undefined);
 
+  if(ids.has("SW_USER1")) block("6. 用户按键 · J_IO 共用输入",[60,785,1110,920],{
+    R_USER1:[185,840],SW_USER1:[385,840],R_USER2:[640,840],SW_USER2:[860,840],
+  });
+  return {blocks,sch:{place,frames,dashedFrames:true,labelAtEnd:true,...schematicLinks(parts,place)}};
+}
+
+export function schematicLinks(parts:ReturnType<typeof libraryPart>[],place:Record<string,[number,number,number]>) {
   const wires=[],flags=[];
   for (const part of parts) {
     const [x,y]=place[part.id]!;
@@ -151,11 +159,28 @@ function standardSchematic(parts:ReturnType<typeof libraryPart>[],pico:boolean,u
         flags.push({net,at,kind:net==="GND"?"down":"up"});
     }
   }
-  return {blocks,sch:{place,frames,dashedFrames:true,labelAtEnd:true,wires,flags}};
+  return {wires,flags};
 }
 
-function standardStarter(device:LibraryDevice,board:Board,companions:LibraryDevice[],mods:BoardOverrides) {
+function standardStarter(device:LibraryDevice,board:Board,companions:LibraryDevice[],mods:BoardOverrides,previous?:BoardSnapshot) {
   const connections=standardConnections(device,companions,board,mods);
+  // 基准工程中的已放置实例优先，扩板不再整体平移。新件参照原 USB 高度。
+  if(previous) {
+    const byRef=new Map(previous.components.map(c=>[c.designator,c]));
+    const oldY=byRef.get("USB1")?.y, newY=connections.find(c=>c.id==="USB1")!.place[1];
+    if(oldY===undefined) throw Error("无法确定原工程的定位基准。");
+    for(const c of connections) {
+      const prev=byRef.get(c.id);
+      const migrating=mods.regulator==="AP63203" && byRef.get("U_REG")?.properties.key.supplierId!=="C780769";
+      if(c.id==="L1" && prev?.angle===90 && !mods.cooling) c.place[2]=90;
+      if(prev && prev.properties.key.supplierId===c.device.supplierId && !(migrating && /^C_IN[12]$/.test(c.id)) &&
+        !(c.id==="L1" && prev.angle===90 && mods.cooling)) {
+          if(prev.x===undefined || prev.y===undefined || prev.layerId!==1 || ((prev.angle??0)-c.place[2])%360!==0)
+          throw Error(c.id+" 的位置、图层或角度不支持无损继承。");
+        c.place=[prev.x,prev.y,c.place[2]];
+      } else c.place[1]+=oldY-newY;
+    }
+  }
   const micro=mods.usbConnector==="micro-usb";
   const usbTitle=micro?"Micro-USB 5P":"USB Type-C";
   const place:Record<string,number[]>={};
@@ -163,7 +188,7 @@ function standardStarter(device:LibraryDevice,board:Board,companions:LibraryDevi
   const offsetY=connections.find(c=>c.id==="USB1")!.place[1]-740;
   const silk=[
     {text:micro?"MICRO-USB":"TYPE-C",x:175,y:1000+offsetY,origin:4},
-    {text:"AMS1117-3.3",x:850,y:1100+offsetY,origin:4},
+    {text:mods.regulator==="AP63203"?"AP63203 3V3":"AMS1117-3.3",x:850,y:1100+offsetY,origin:4},
   ];
   if (mods.name) silk.push({text:mods.name,x:640,y:120,origin:4});
   const parts=connections.map(({device:d,id,pins,value,place:position})=>{
@@ -178,7 +203,7 @@ function standardStarter(device:LibraryDevice,board:Board,companions:LibraryDevi
     const [px,py,angle]=connections[i]!.place;
     // 位号避开焊盘。模组中心有多块散热地，排针右侧留给引脚标签。
     const top=Math.max(...part.footprint.pads.map(([,a,b,w,h])=>angle ? a+w/2 : b+h/2));
-    refPositions[part.id]=part.id==="USB1" ? [px-40,py] :
+    refPositions[part.id]=part.id==="U_REG" && mods.regulator==="AP63203" ? [px-165,py] : part.id==="USB1" ? [px-40,py] :
       part.id.startsWith("J_") ? [px-125,py] : [px,py+top+52];
     if (part.id==="U1" && device.supplierId==="C3013945")
       silk.push({text:"ESP32-S3",x:px,y:py+195,origin:4});
@@ -191,18 +216,18 @@ function standardStarter(device:LibraryDevice,board:Board,companions:LibraryDevi
     }
   }
   const expected=parts.map(p=>({id:p.id,pins:p.pins,padCount:p.footprint.pads.length}));
-  const note=usbTitle+" 5V → AMS1117-3.3。"+({
+  const note=usbTitle+" 5V → "+(mods.regulator==="AP63203"?"AP63203 3.3V 同步降压":"AMS1117-3.3")+"。"+({
     C3013945:"原生 USB、复位、BOOT 和 GPIO 排针已接，需外接天线。",
     C2973652:"复位、BOOT 和 GPIO 排针已接，下载需外接 3.3 V USB 转串口。",
     C8734:"SWD、复位、BOOT0 和 PC13 指示灯已接，采用内部 HSI，未装外部晶振。",
     C2961140:"仅完成电源树，RP2040 多电源域、Flash 和时钟未接，不能启动。",
   }[device.supplierId]);
   return {device,companions,expected,note,raw:JSON.stringify({name:mods.name ?? "MCU_"+device.supplierId,board,parts,
-    ...standardSchematic(parts,device.supplierId==="C2961140",usbTitle),pcb:{place,silk,refPositions,...routeStandard(connections,board)}})};
+    ...standardSchematic(parts,device.supplierId==="C2961140",usbTitle),pcb:{place,silk,refPositions,...routeStandard(connections,board,previous)}})};
 }
 
-export function mcuStarter(device:LibraryDevice,board:Board,companions?:LibraryDevice[],mods:BoardOverrides={}) {
-  if (standardMcu(device.supplierId) && companions) return standardStarter(device,board,companions,mods);
+export function mcuStarter(device:LibraryDevice,board:Board,companions?:LibraryDevice[],mods:BoardOverrides={},previous?:BoardSnapshot) {
+  if (standardMcu(device.supplierId) && companions) return standardStarter(device,board,companions,mods,previous);
   const layoutOnly=["C8734","C2961140"].includes(device.supplierId);
   const chip=libraryPart(device,layoutOnly ? ()=>"NC" : pinNet);
   const {pins:nets,footprint:{pads,outline},supplierId}=chip;

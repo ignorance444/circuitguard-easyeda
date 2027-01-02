@@ -110,7 +110,7 @@ it("建板 SSE 在指定目录真实写入 eprj3 并通过本地核验",async()=
 it.each(["","下一句"])("已上屏的消息发送失败后不回填，也不覆盖新草稿 %s",async draft=>{
   const js=await readFile("public/app.js","utf8");
   const prompt={value:"问题"}, say=vi.fn(), failure=vi.fn();
-  const send=runInNewContext("("+js.slice(js.indexOf("async function send()"),js.indexOf("const projectName ="))+")",{
+  const send=runInNewContext("("+js.slice(js.indexOf("async function send("),js.indexOf("const projectName ="))+")",{
     prompt,say,failure,epoch:0,sending:false,restoringChat:false,stopSpeech:vi.fn(),input:vi.fn(),localMode:()=>"gpt",board:null,direct:{checked:false},
     plan:async()=>{expect(prompt.value).toBe("");prompt.value=draft;throw Error("断开");},
   });

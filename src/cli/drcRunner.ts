@@ -1,4 +1,5 @@
 import { trackProgress, type ProgressEvent } from "../progress.ts";
+import {captureCopper,copperRequested,rebuildCode} from "./copper.ts";
 import { readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { archiveOpenError, createProjectCopy, isArchive } from "./projectCopy.ts";
@@ -49,7 +50,8 @@ async function auditDirectory(projectDir: string) {
 
 type Check = { uuid: string; problems?: unknown[]; error?: string };
 export type ExpectedBoard = {id:string;pins:Record<string,string>;padCount:number}[];
-interface Report {
+export interface Report {
+  copper?:{layer:number;id:string;regions:number}[];
   erc: Check[];
   sync: { ok: boolean; error?: string };
   drc: Check;
@@ -142,19 +144,28 @@ try {
   if (!ok) return {ok,error:"网表同步未返回成功"};
   const expected = ${JSON.stringify(expected ?? [])};
   if (!expected.length) return {ok};
-  const components = await eda.pcb_PrimitiveComponent.getAll();
-  const file = await eda.pcb_ManufactureData.getNetlistFile("pcb","JLCEDA");
+  const [components,file] = await Promise.all([
+    eda.pcb_PrimitiveComponent.getAll(),
+    eda.pcb_ManufactureData.getNetlistFile("pcb","JLCEDA")
+  ]);
   const entries = Object.values(JSON.parse(await file.text()).components);
   const readback = [];
-  for (const {id,pins,padCount} of expected) {
-    const part = components.find(c=>c.getState_Designator()===id);
-    const map = entries.find(c=>c.props.Designator===id)?.pinInfoMap;
-    if (!part || !map) throw Error(id+" 同步后未找到器件或网表");
-    const pads = await eda.pcb_PrimitiveComponent.getAllPinsByPrimitiveId(part.getState_PrimitiveId());
-    if (pads.length!==padCount || Object.keys(map).length!==Object.keys(pins).length ||
-        Object.entries(pins).some(([n,net])=>map[n]?.net!==(net==="NC"?"":net)))
-      throw Error(id+" 同步后焊盘数或引脚网络不符");
-    readback.push({id,padCount,pins:map});
+  // 同步成功后仅并发读至多四个实例，所有读取结束后方可切换文档或重建铜区。
+  for(let i=0;i<expected.length;i+=4) {
+    const batch=await Promise.allSettled(expected.slice(i,i+4).map(async ({id,pins,padCount})=>{
+      const part = components.find(c=>c.getState_Designator()===id);
+      const map = entries.find(c=>c.props.Designator===id)?.pinInfoMap;
+      if (!part || !map) throw Error(id+" 同步后未找到器件或网表");
+      const pads = await eda.pcb_PrimitiveComponent.getAllPinsByPrimitiveId(part.getState_PrimitiveId());
+      if (pads.length!==padCount || Object.keys(map).length!==Object.keys(pins).length ||
+          Object.entries(pins).some(([n,net])=>map[n]?.net!==(net==="NC"?"":net)))
+        throw Error(id+" 同步后焊盘数或引脚网络不符");
+      return {id,padCount,pins:map};
+    }));
+    for(const item of batch) {
+      if(item.status==="rejected") throw item.reason;
+      readback.push(item.value);
+    }
   }
   return {ok,readback};
 } catch (e) { return {ok:false,error:String(e)}; }
@@ -172,7 +183,27 @@ return await check(pcb, async () => {
 } catch (e) { return {uuid:"",error:String(e)}; }
 `;
 
-export async function runDrcOnTempCopy(projectDir: string, manager?: EdaManager, onProgress?: (event:ProgressEvent)=>void, expected?:ExpectedBoard) {
+// 仅在有待回读网表的候选工程中合并 CLI 往返。各检查在同一个副本内依次执行。
+// 每段独立作用域使用与分步检查相同的代码，保留文档切换、身份复核及原始报告。
+function combinedReview(expected:ExpectedBoard,withCopper:boolean) {
+  const run=(code:string)=>`await (async()=>{\n${code}\n})()`;
+  const code=`
+const ready=${run(readyCode)};
+const erc=${run(ercCode)};
+if(typeof ready!=="string" || !ready) return {ready,erc};
+const sync=${run(syncCode(expected))};
+const planes=${withCopper?'sync.ok ? '+run(pcbCode+"await activate(pcb);\n"+rebuildCode)+' : undefined':'undefined'};
+const drc=${run(drcCode)};
+return {ready,erc,sync,planes,drc};`;
+  // 为 Windows 参数转义、程序路径及会话 ID 留出空间。大工程沿用分步流程。
+  return (helpers+code).replace(/["\\]/g,"xx").length<28000?code:undefined;
+}
+type ReviewBatch={ready:string|{error:string};erc:Check[];sync:Report["sync"];planes?:unknown;drc:Check};
+
+type CollectFiles = (invoke:(code:string)=>Promise<unknown>, report:Report)=>Promise<void>;
+
+export async function runDrcOnTempCopy(projectDir: string, manager?: EdaManager,
+  onProgress?: (event:ProgressEvent)=>void, expected?:ExpectedBoard, collect?:CollectFiles) {
   const progress = trackProgress(onProgress);
   progress("准备临时副本");
   let copy: Awaited<ReturnType<typeof createProjectCopy>> | undefined;
@@ -198,26 +229,43 @@ export async function runDrcOnTempCopy(projectDir: string, manager?: EdaManager,
       throw copy.archive ? archiveOpenError(error) : error;
     }
     const invoke = async (code:string) => (await invokeCode(session!, helpers+code,180_000)).value;
-    progress("等待 PCB 列表就绪","已获取副本会话");
-    const ready = await invoke(readyCode) as string | {error:string};
+    const withCopper=await copperRequested(copy.dir);
+    const code=expected?.length?combinedReview(expected,withCopper):undefined;
+    progress(code?"检查副本 · ERC、网表回读与 PCB DRC":"等待 PCB 列表就绪","已获取副本会话");
+    const batch=code?await invoke(code) as ReviewBatch:undefined;
+    if(code && (!batch || typeof batch!=="object"))throw Error("未取得副本检查报告。");
+    const ready = batch?batch.ready:await invoke(readyCode) as string | {error:string};
     const uuid = typeof ready === "string" ? ready : "";
     const blocked = typeof ready === "object" && ready?.error || "";
     if (!uuid && !blocked) throw new Error("未确认 PCB 文档。");
-    progress("原理图 ERC",blocked || "已找到 PCB "+uuid,!!blocked);
-    const erc = await invoke(ercCode) as Check[];
+    if(!batch)progress("原理图 ERC",blocked || "已找到 PCB "+uuid,!!blocked);
+    const erc = batch?batch.erc:await invoke(ercCode) as Check[];
     const valid = (c:Check) => !!c?.error || (!!c?.uuid && Array.isArray(c.problems));
     if (!Array.isArray(erc) || !erc.every(valid)) throw new Error("ERC 报告不完整。");
     const ercIncomplete = !erc.length || erc.some(c=>c.error);
-    progress("网表同步",ercIncomplete ? erc.find(c=>c.error)?.error || "未找到原理图页" :
+    if(!batch)progress("网表同步",ercIncomplete ? erc.find(c=>c.error)?.error || "未找到原理图页" :
       erc.length+" 页 · "+erc.reduce((n,c)=>n+(c.problems?.length ?? 0),0)+" 条问题",ercIncomplete);
-    const sync = blocked ? {ok:false,error:blocked} : await invoke(syncCode(expected)) as Report["sync"];
+    const sync = blocked ? {ok:false,error:blocked} : batch?batch.sync:await invoke(syncCode(expected)) as Report["sync"];
     if (typeof sync?.ok !== "boolean") throw new Error("网表同步状态未知。");
-    progress("PCB DRC",sync.ok ? "同步成功" : sync.error || "同步未完成",!sync.ok);
-    const drc: Check = blocked ? {uuid,error:blocked} : await invoke(drcCode) as Check;
+    const report:Report={erc,sync,drc:{uuid,error:"待检查"}};
+    if(sync.ok && withCopper) {
+      if(!batch)progress("重建双面 GND 覆铜","网表同步成功");
+      const planes=batch?batch.planes:await invoke(pcbCode+"await activate(pcb);\n"+rebuildCode);
+      await captureCopper(copy.dir,report,planes);
+    }
+    if(!batch)progress("PCB DRC",sync.ok ? "同步成功" : sync.error || "同步未完成",!sync.ok);
+    const drc: Check = blocked ? {uuid,error:blocked} : batch?batch.drc:await invoke(drcCode) as Check;
     if (!valid(drc) || (!drc.error && drc.uuid!==uuid)) throw new Error("DRC 报告不完整或文档不符。");
     complete = !drc.error;
     summary = drc.error || drc.problems!.length+" 条问题";
-    return {erc,sync,drc};
+    report.drc=drc;
+    if(collect) {
+      complete=false;
+      progress("导出制造文件",summary);
+      await collect(code=>invoke(pcbCode+code),report);
+      complete=true;
+    }
+    return report;
   } catch (error) {
     summary = error instanceof LcedaCliError ? error.message : "阶段未完成";
     if (error instanceof LcedaCliError) {

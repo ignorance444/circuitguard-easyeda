@@ -94,6 +94,8 @@ export function readOrder(input: Record<string, unknown> = {}, schema = pcbOrder
 export function matchOrder(text:string, schema = pcbOrderSchema) {
   const patch: Record<string, string | number | Size> = {};
   const hits: string[] = [];
+  // 0x50 是总线地址。仍保留 60x40 和带单位的非法板框 0x52mm 供尺寸校验。
+  if(/地址|eeprom|i[²2]c|\bu2\b/i.test(text)) text=text.replace(/(?<![\d.])0x[0-9a-f]{2}(?![0-9a-z]|\s*(?:mm|cm|毫米|厘米))/gi," ");
   const size = text.match(sizes);
   if (size) {
     patch.boardMm = {width:mm(size[1]!,size[2] ?? size[4]),height:mm(size[3]!,size[4] ?? size[2])};

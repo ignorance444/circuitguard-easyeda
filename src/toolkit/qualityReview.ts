@@ -165,8 +165,11 @@ export async function runQualityReview(projectDir:string,spec:ReviewSpec={}) {
   if (!devices.length) cli("料号与几何","unknown","未提供本轮查库记录");
   const files=format?.files ?? [];
   const complete=[".epcb2",".esch2"].every(ext=>files.some(f=>f.file.endsWith(ext)));
-  cli("格式",!format?"unknown":!format.ok?"fail":!complete?"unknown":files.some(f=>f.problems?.length)?"warn":"pass",
-    format ? files.length+" 份文件，"+files.reduce((n,f)=>n+(f.problems?.length ?? 0),0)+" 条问题":spec.formatError || "未执行");
+  const notes=files.flatMap(f=>f.problems??[]);
+  const infos=notes.filter(n=>n.severity==="info").length;
+  cli("格式",!format?"unknown":!format.ok || notes.some(n=>n.severity==="error")?"fail":
+    !complete || files.some(f=>!f.problems)?"unknown":notes.length>infos?"warn":"pass",
+    format ? files.length+" 份文件，"+(notes.length-infos)+" 条问题、"+infos+" 条信息":spec.formatError || "未执行");
   const erc=official?.erc ?? [], issues=erc.flatMap(e=>e.problems ?? []);
   const warnings=issues.filter(p=>(p as {type?:string})?.type==="warn").length;
   cli("ERC",!erc.length || erc.some(e=>!e.problems || e.error)?"unknown":issues.length>warnings?"fail":warnings?"warn":"pass",

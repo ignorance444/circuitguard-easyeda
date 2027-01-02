@@ -25,6 +25,9 @@ it("改板意图按目标接口、尺寸、开关和预设合并，提问不触�
   expect(parseBoardMods("换成 ESP32-WROOM-32E").chipId).toBe("C2973652");
   expect(parseBoardMods("改成 STM32").chipId).toBe("C8734");
   expect(parseBoardMods("换 ME6211")).toEqual({regulator:"ME6211"});
+  expect(parseBoardMods("优化散热，增加散热过孔并铺地铜")).toEqual({cooling:true});
+  expect(parseBoardMods("不要铺地铜")).toEqual({});
+  expect(parseBoardMods("不用增加散热过孔")).toEqual({});
   expect(parseBoardMods("板子名叫 Lab_01")).toEqual({name:"Lab_01"});
   for (const s of ["能否换成安卓口？","不要改成 Type-C","换个5针排母","怎么去掉电源灯","不要换成安卓口","板子改成蓝色"])
     expect(parseBoardMods(s)).toEqual({});

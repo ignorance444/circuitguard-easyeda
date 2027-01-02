@@ -1,4 +1,4 @@
-import { lstat, mkdir, readFile, readdir, realpath, rename } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, realpath, rename, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { popularBoards } from "./popularBoards.ts";
@@ -121,6 +121,8 @@ function allocate(output:string, meta:ReturnType<typeof describe>, source?:strin
       await checkPath(source);
       await checkPath(category);
       if (await lstat(dir).catch((e:NodeJS.ErrnoException)=>{ if (e.code!=="ENOENT") throw e; })) throw Error("目标已存在。");
+      if (basename(dirname(dirname(source))).startsWith(".cg-review-"))
+        await writeFile(join(source,"board-meta.json"),JSON.stringify({...meta,version},null,2));
       await rename(source,dir);
     } else {
       await mkdir(dir);
@@ -137,6 +139,24 @@ export async function createBoardDirectory(outputRoot:string|undefined, design:D
   safeName(design.name ?? "");
   if (output===defaultOutputRoot) await mkdir(output,{recursive:true});
   return allocate(output,describe(design,new Date(),options));
+}
+
+// 候选工程先在同卷的临时子目录完成回读与复验，再整体移入版本目录。
+export async function publishCandidate(output:string, candidate:{projectDir:string;file:string;meta:Awaited<ReturnType<typeof createBoardDirectory>>["meta"]}) {
+  const source=dirname(candidate.projectDir);
+  const stage=dirname(dirname(source));
+  if (dirname(stage)!==output || !/^\.cg-review-[\w-]{6}$/.test(basename(stage)))
+    throw Error("候选工程目录无效。");
+  await validateGeneratedProject(candidate.projectDir,candidate.file,stage);
+  // 构建工具记录的是临时绝对路径，归档后应能从版本目录直接定位相应文件。
+  for(const name of ["build.json","audit.json"]) {
+    const path=join(source,name);
+    const report=await readObject(path,16*1024*1024);
+    await writeFile(path,JSON.stringify(report,(_key,value)=>typeof value==="string" &&
+      value.startsWith(source+sep) ? relative(source,value).split(sep).join("/") : value,2));
+  }
+  const {dir,meta}=await allocate(output,candidate.meta,source);
+  return {projectDir:join(dir,"project"),file:join(dir,"design.json"),meta};
 }
 
 async function readObject(file:string,limit:number) {

@@ -183,6 +183,43 @@ it("多层板预览不展开多页原理图，保留全部器件",async()=>{
   await expect(parseProjectSource(path)).rejects.toThrow("B.esch2");
 });
 
+it("合并副本检查时只发一次调用，逐脚核对读回结果，回读不符时同步失败",async()=>{
+  const path=await archive(zip(files));
+  const open=vi.spyOn(cli,"openProject").mockResolvedValue({ok:true,value:{sessionId:"batch"}});
+  vi.spyOn(cli,"listSessions").mockImplementation(async()=>({ok:true,value:[{
+    sessionId:"batch",origin:"cli",headless:true,status:"alive",path:open.mock.lastCall![0],
+  }]}));
+  const close=vi.spyOn(cli,"closeSession").mockResolvedValue({ok:true,value:{status:"closed"}});
+  let active="",actual="GND";
+  const expected=[{id:"U2",pins:{"1":"NC","2":"GND"},padCount:2}];
+  const eda={
+    dmt_Pcb:{getAllPcbsInfo:()=>[{uuid:"pcb"}]},
+    dmt_Schematic:{getAllSchematicPagesInfo:()=>[{uuid:"sch"}]},
+    dmt_EditorControl:{openDocument:(id:string)=>id,waitForDocumentReady:()=>true,
+      activateDocument:(id:string)=>{active=id;return true;}},
+    dmt_SelectControl:{getCurrentDocumentInfo:()=>({uuid:active,tabId:active})},
+    sch_Drc:{check:()=>{expect(active).toBe("sch");return [];}},
+    pcb_Document:{importChanges:vi.fn(()=>active==="pcb")},
+    pcb_Drc:{check:vi.fn(()=>[])},
+    pcb_PrimitiveComponent:{getAll:()=>[{getState_Designator:()=>"U2",getState_PrimitiveId:()=>"unit"}],
+      getAllPinsByPrimitiveId:()=>[1,2]},
+    pcb_ManufactureData:{getNetlistFile:()=>({text:()=>JSON.stringify({components:{unit:{
+      props:{Designator:"U2"},pinInfoMap:{"1":{net:""},"2":{net:actual}}
+    }}})})},
+  };
+  const invoke=vi.spyOn(cli,"invokeCode").mockImplementation(async (_,code)=>({
+    ok:true,value:await new Function("eda","return (async()=>{"+code+"})()")(eda),
+  }));
+  const run=()=>runDrcOnTempCopy(path,undefined,undefined,expected);
+  expect(await run()).toMatchObject({erc:[{problems:[]}],sync:{ok:true},drc:{uuid:"pcb",problems:[]}});
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(eda.pcb_Document.importChanges).toHaveBeenCalledWith(undefined,true);
+  expect(eda.pcb_Drc.check).toHaveBeenCalledWith(true,true,true);
+  actual="SCL";
+  expect((await run()).sync).toMatchObject({ok:false,error:expect.stringContaining("引脚网络不符")});
+  expect(close).toHaveBeenCalledTimes(2);
+});
+
 it("编辑器缺失 ERC 和同步接口时仍执行 DRC，缺少 PCB 列表仍检查 ERC",async()=>{
   const path = await archive(zip(files));
   const open = vi.spyOn(cli,"openProject").mockResolvedValue({ok:true,value:{sessionId:"mine"}});

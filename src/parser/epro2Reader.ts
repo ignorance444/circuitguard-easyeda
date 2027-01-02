@@ -31,7 +31,7 @@ function crc32(bytes: Buffer) {
   return (~crc) >>> 0;
 }
 
-function directory(zip: Buffer, budget = {count:4096, bytes:160*MB}) {
+export function directory(zip: Buffer, budget = {count:4096, bytes:160*MB}) {
   const u16 = (i: number) => zip.readUInt16LE(i);
   const u32 = (i: number) => zip.readUInt32LE(i);
   let end = zip.length - 22;

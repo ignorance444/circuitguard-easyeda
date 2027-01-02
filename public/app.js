@@ -1,7 +1,9 @@
 import {canvasRenderer,camera} from "./canvas.js";
+import {installRevisions} from "./revision.js";
 import {autoDrcHint,projectChecks} from "./projectChecks.js";
 import {pcbOrderSchema,readOrder,orderInfo} from "./config/pcbOrderSchema.js";
-import {isBuildWish,parseWish} from "./wish/wishParser.js";
+import {isBuildWish,parseWish,labs,labAction,parseLabEdit,parsePartEdit,parseSensorWish} from "./wish/wishParser.js";
+const partIntent=text=>parseSensorWish(text) || parsePartEdit(text);
 import {aiIndicator,cliIndicator,buildHint,progressSummary} from "./studioStatus.js";
 import {chatHistory} from "./chatHistory.js";
 import {escapeHtml as escape, renderMarkdown} from "./markdown.js";
@@ -86,7 +88,7 @@ async function request(path, data) {
   const init = data === undefined ? {} : {
     method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(data),
   };
-  for (const pause of path==="/api/projects/archive-legacy" ? [0] : [0, 200, 500]) {
+  for (const pause of ["/api/projects/archive-legacy","/api/project/manufacturing"].includes(path) ? [0] : [0, 200, 500]) {
     if (pause) await sleep(pause);
     let response;
     try {
@@ -111,13 +113,22 @@ async function stream(path,data,signal) {
   const box = document.createElement("div");
   box.className = "progress running";
   box.setAttribute("role","status");
-  box.textContent = building ? "正在规划电路和引脚" : chat ?
+  const phase = document.createElement("span");
+  const elapsed = document.createElement("span");
+  elapsed.setAttribute("aria-hidden","true");
+  elapsed.className = "progress-time";
+  box.append(phase,elapsed);
+  phase.textContent = building ? "正在规划电路和引脚" : chat ?
     (data.projectDir ? "正在结合当前板子分析…" : "正在看你的需求…") : "正在检查工程…";
   $("welcome").hidden = true;
   $("messages").append(box);
   $("chat").scrollTop = $("chat").scrollHeight;
   const started = performance.now();
-  let result, aiState;
+  const timer = setInterval(()=>{
+    const seconds = Math.floor((performance.now()-started)/1000);
+    if (seconds) elapsed.textContent = Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0");
+  },1000);
+  let result, aiState, preview;
   try {
     const response = await fetch("/api/"+path,{signal,
       method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data),
@@ -139,9 +150,21 @@ async function stream(path,data,signal) {
           aiState = event.state;
           connection(event);
         }
+        if (type==="event: preview" && building && typeof event.selection==="string" && !preview) {
+          const nearBottom=$("chat").scrollHeight-$("chat").scrollTop-$("chat").clientHeight<90;
+          preview=document.createElement("section");
+          preview.className="selection-preview";
+          const title=document.createElement("strong");
+          title.textContent="选型方案 · 等待核验";
+          const selection=document.createElement("p");
+          selection.textContent=event.selection.replaceAll("**","").replaceAll("\n\n","\n");
+          preview.append(title,selection);
+          box.before(preview);
+          if(nearBottom)$("chat").scrollTop=$("chat").scrollHeight;
+        }
         if (type==="event: error") throw new Error(event.error);
         if (type==="event: result") result = event;
-        if (type==="event: progress" && event.status==="start") box.textContent = event.step;
+        if (type==="event: progress" && event.status==="start") phase.textContent = event.step;
       }
     }
     if (!result) throw new Error("进度流提前断开，请重新检查。");
@@ -152,12 +175,14 @@ async function stream(path,data,signal) {
     if (error instanceof TypeError) throw new Error("本地服务连接失败。"+error.message);
     throw error;
   } finally {
-    if (signal?.aborted || result?.libraryReport || result?.mode==="draft") box.remove();
+    clearInterval(timer);
+    preview?.remove();
+    if (signal?.aborted || result?.trace || result?.libraryReport || result?.mode==="draft") box.remove();
     else {
       const summary = progressSummary(path,result);
       box.className = "progress"+(result ? "" : " failed");
       const seconds = Math.round((performance.now()-started)/1000);
-      box.textContent = summary+(seconds ? " · "+seconds+" 秒" : "");
+      box.textContent = summary+(seconds ? " · "+seconds+" 秒" : result?.mode==="facts"?" · "+Math.round(performance.now()-started)+" 毫秒":"");
     }
   }
 }
@@ -219,7 +244,7 @@ $("closePreview").onclick = () => bench.close();
 $("expand").onclick = $("previewToggle").onclick = openBench;
 mobile.onchange = () => panels();
 document.addEventListener("keydown", e => {
-  if (e.key !== "Escape") return;
+  if (e.key !== "Escape" || document.querySelector(".rev-dialog[open]")) return;
   if (bench.open && !drawer.open && viewer.net) {
     // 无用户激活时原生 dialog 的 cancel 事件可能不可取消，先拦截按键。
     e.preventDefault();
@@ -279,6 +304,67 @@ function reviewCard(review) {
     pins.innerHTML="<summary>查看方向未定义引脚</summary>"+escape(review.undefinedPins.join("、"));
     card.append(pins);
   }
+  return card;
+}
+
+function waveChart(w) {
+  const rc=w.kind==="rc", color=rc?"#0d887c":"#b9681c";
+  const points=w.points.map(p=>rc?[p.tMs,p.v]:[p.currentMa,p.tjC]);
+  const xmax=points.at(-1)[0], ymax=rc?w.vdd:Math.ceil(points.at(-1)[1]/20)*20;
+  const x=v=>36+252*v/xmax, y=v=>116-94*v/ymax;
+  const number=v=>Number(v.toPrecision(3));
+  const threshold=rc ? .7*w.vdd : 100;
+  const ticks=[0,.25,.5,.75,1].map(f=>
+    '<path d="M36 '+y(f*ymax)+'h252" stroke="#e2e9ef"/>'+
+    '<text x="30" y="'+(y(f*ymax)+4)+'" text-anchor="end">'+number(f*ymax)+'</text>'+
+    '<text x="'+x(f*xmax)+'" y="133" text-anchor="middle">'+number(f*xmax)+'</text>').join("");
+  return '<figure><figcaption>'+escape(w.title)+'<small>'+(rc?"电压 V · 时间 ms":"结温 °C · 电流 mA")+
+    '</small></figcaption><svg viewBox="0 0 310 142" role="img" aria-label="'+escape(w.title)+'">'+ticks+
+    '<path d="M36 '+y(threshold)+'h252" stroke="#9ca9b4" stroke-dasharray="4 3"/>'+
+    '<text x="36" y="12">'+(rc?"70% · "+number(threshold)+" V":"提醒 · 100 °C")+'</text>'+
+    '<polyline fill="none" stroke="'+color+'" stroke-width="2.3" stroke-linejoin="round" points="'+
+    points.map(([a,b])=>x(a)+","+y(b)).join(" ")+'"/>'+
+    (rc?[[w.riseMs,threshold]]:points).map(([a,b])=>'<circle cx="'+x(a)+'" cy="'+y(b)+'" r="3.6" fill="'+color+
+      '" stroke="white"><title>'+number(a)+(rc?" ms · ":" mA · ")+Number(b.toFixed(3))+(rc?" V":" °C")+'</title></circle>').join("")+
+    '</svg></figure>';
+}
+
+function postBuildCard({drc,simulation:s},open=false) {
+  const card=document.createElement("details");
+  card.className="quality postChecks";
+  card.open=open;
+  const labels={pass:"通过",warning:"提醒",fail:"风险",skip:"跳过"};
+  const badge=status=>'<b class="'+(status==="warning"?"warn":escape(status))+'">'+labels[status]+'</b>';
+  const official=drc?.official;
+  const erc=official?.erc?.map(n=>n===null?"未完成":n+" 组").join("、") || "未完成";
+  const local=drc?.local;
+  const heading=drc?"成板必检：1. DRC · 2. 模拟仿真排查":"模拟仿真排查";
+  const status=s.status==="fail" || official?.groups || local?.errors ? "fail" :
+    drc && (!official?.complete || official.erc.some(n=>n>0) || local?.warnings) ? "warning" : s.status;
+  card.innerHTML='<summary>'+heading+badge(status)+'</summary>'+
+    (drc?'<section><strong>1. DRC 检查</strong><div>本地 · '+(local?escape(local.errors)+" 错误，"+escape(local.warnings)+" 警告":"无本轮报告")+
+      '</div><div>官方副本 · ERC '+escape(erc)+' · 网表同步'+(official?.sync?"成功":"未完成")+
+      ' · DRC '+(official?.groups==null?"未完成":escape(official.groups)+" 类违规")+'</div>'+
+      (official?.error?'<small>'+escape(official.error)+'</small>':'')+'</section>':'')+
+    '<section><strong>'+(drc?"2. ":"")+'模拟仿真排查 · '+escape(s.summary)+'</strong><small>'+escape(s.engineLabel)+'</small>'+
+    s.checks.map(c=>'<div>'+badge(c.status)+'<span><span class="source">'+escape(c.title)+'</span>'+escape(c.detail)+
+      (c.suggestion?'<small class="advice">'+escape(c.suggestion)+'</small>':'')+'</span></div>').join("")+'</section>'+
+    (s.error?'<p>'+escape(s.error)+'</p>':'<div class="waveGrid">'+[...s.waveforms].sort((a,b)=>b.kind.localeCompare(a.kind)).map(waveChart).join("")+'</div>'+
+    '<details><summary>计算假设与边界</summary>'+s.checks.filter(c=>c.assumptions && c.status!=="skip").map(c=>
+      '<p>'+escape(c.title)+' · '+escape(c.assumptions)+'</p>').join("")+
+    '<p>网表采用理想电源和等效二极管，省略芯片内部模型及寄生参数。</p></details>'+
+    '<details><summary>SPICE 网表 (.cir)</summary><div class="row"><button>复制网表</button><button>下载 .cir</button></div><pre></pre></details>');
+  if (s.error) return card;
+  card.querySelector("pre").textContent=s.netlist;
+  const [copy,download]=card.querySelectorAll("button");
+  copy.onclick=async()=>{ copy.textContent=await copyAnswer(s.netlist)?"已复制":"复制失败"; };
+  download.onclick=()=>{
+    const a=document.createElement("a");
+    a.href=URL.createObjectURL(new Blob([s.netlist],{type:"text/plain"}));
+    a.download="CircuitGuard.cir";
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  };
   return card;
 }
 
@@ -342,9 +428,19 @@ function renderMessage(text,user,lookup) {
         button.onclick=()=>{
           if (sending || restoringChat) return;
           prompt.value=p.buildPrompt;
-          void send();
+          void send(lookup.presetIntent);
         };
         card.append(button);
+        if (p.chipQuery==="C3013945") {
+          const buck=document.createElement("button");
+          buck.textContent="生成低热耗版";
+          buck.onclick=()=>{
+            if (sending || restoringChat) return;
+            prompt.value=p.buildPrompt;
+            void send((lookup.presetIntent || "")+"，使用 AP63203");
+          };
+          card.append(buck);
+        }
         grid.append(card);
       }
       body.append(grid);
@@ -358,15 +454,46 @@ function renderMessage(text,user,lookup) {
     }
     if (lookup?.qualityReview) body.append(reviewCard(lookup.qualityReview));
     if (lookup?.qualityError) body.append("工程审查未完成。"+lookup.qualityError);
+    if (lookup?.postBuildChecks) body.append(postBuildCard(lookup.postBuildChecks));
+    if (lookup?.nextWish && labs.some(l=>l.extend===lookup.nextWish)) {
+      const follow=document.createElement("button");
+      follow.textContent="填入追加需求";
+      follow.title=lookup.nextWish;
+      follow.onclick=()=>{
+        if (sending || restoringChat || prompt.value.trim()) return;
+        prompt.value=lookup.nextWish;
+        input();
+        prompt.focus();
+      };
+      body.append(follow);
+    }
     if (lookup?.effort || lookup?.sources?.length) {
       const info=document.createElement("details");
       info.className="lookup-details";
       const sources=lookup.sources ?? [];
-      const stats=lookup.effort ? "推理档位 "+lookup.effort+" · 用时 "+(lookup.elapsedMs/1000).toFixed(1)+" s" : "";
+      const level={high:"精细",medium:"标准",low:"快速"}[lookup.effort];
+      const stats=level ? level+"模式 · 模型用时 "+(lookup.elapsedMs/1000).toFixed(1)+" 秒" : "";
       const tokens=Object.entries(lookup.usage ?? {}).map(([k,n])=>k+" "+n).join(" · ");
       info.innerHTML="<summary>"+[sources.length ? "读取资料 "+sources.filter(p=>p.ok).length+"/"+sources.length : "",stats].filter(Boolean).join(" · ")+
         "</summary>"+sources.map(p=>"<p>"+escape(p.ok ? (p.title || "正文")+(p.truncated?"（截取）":"") : "读取失败 "+p.error)+"<br>"+escape(p.url)+"</p>").join("")+escape(tokens);
       body.append(info);
+    }
+    const tools=lookup?.trace?.filter(event=>event.type==="tool/result");
+    if (tools?.length) {
+      const details=document.createElement("details");
+      details.className="lookup-details harness-trace";
+      const summary=document.createElement("summary");
+      summary.textContent="执行轨迹（"+tools.length+" 步工具）";
+      details.append(summary);
+      for (const event of tools) {
+        const row=document.createElement("div");
+        const state=event.ok ? event.count!=null ? "命中 "+event.count : "成功" : "失败";
+        row.textContent=[event.name,event.detail,event.cached?"缓存"+state:state,
+          event.durationMs<100 ? event.durationMs+" ms" : (event.durationMs/1000).toFixed(1)+" s"].filter(Boolean).join(" · ");
+        if (!event.ok) row.className="failed";
+        details.append(row);
+      }
+      body.append(details);
     }
     const copy = document.createElement("button");
     copy.className = "copy-answer";
@@ -390,7 +517,7 @@ function say(text, user = false, reply = false, lookup) {
   renderChats();
 }
 function saveChat() {
-  chats.update(order,designText,board?.projectDir,buildReport?.meta);
+  chats.update(order,designText,board?.projectDir,buildReport?.meta,planIntent);
   persistChats();
 }
 function persistChats() {
@@ -496,8 +623,7 @@ function failure(error, fallback) {
 }
 
 const samples = [
-  "做一块 3.3 V 的 GPIO 实验板，60 × 40 mm，带直插 LED、按键和排针。",
-  "设计一块 5 V 供电的 I²C EEPROM 存储扩展板，双层直插，50 × 35 mm，带排针和电阻。",
+  ...labs.map(l=>l.start),
   "做一块 5 V 双层 555 定时器，70 × 45 mm，带按键、LED 和蜂鸣器，固定安装孔。",
 ];
 async function loadPresets() {
@@ -562,9 +688,9 @@ $("chatMode").onchange = $("model").onchange = () => {
 };
 $("stop").onclick = () => controller?.abort();
 const fine=$("fine");
-fine.checked=localStorage.getItem("cg.fine")!=="false";
+fine.checked=localStorage.getItem("cg.fine")==="true";
 fine.onchange=()=>localStorage.setItem("cg.fine",String(fine.checked));
-let planImages;
+let planImages,planIntent;
 const chatData = images => ({images,effort:fine.checked?"high":"medium",mode:localMode(),model:model(),history:conversation.slice(-8),
   projectDir:board?.projectDir,pcbUuid:board?.uuid});
 const direct = $("direct");
@@ -580,12 +706,12 @@ async function build(text,id,automatic,images=planImages) {
   }
   const parsed = parseWish(text,{order});
   if (parsed.blocked) return say(explain(parsed.reasons));
-  if (localMode()!=="gpt") return say("许愿直出需要本地 GPT。请在设置里启用，或切到仅规划。");
+  if (localMode()!=="gpt" && !(board && partIntent(text))) return say("许愿直出需要本地 GPT。请在设置里启用，或切到仅规划。");
   if (automatic) applyOrder(parsed.patch);
   controller = new AbortController();
   input();
   const result = await stream("project/build-from-wish",{...chatData(images),text,
-    options:{order},direct:automatic,confirmed:!automatic,outputRoot},controller.signal);
+    options:{order},direct:automatic,confirmed:!automatic,outputRoot,presetIntent:automatic?undefined:planIntent},controller.signal);
   if (id!==epoch) return;
   controller=undefined;
   input();
@@ -604,7 +730,7 @@ async function openGenerated(result,text) {
   await loadProject(result.projectDir,undefined,undefined,result);
 }
 $("build").onclick = async () => {
-  const hint = buildHint({sending,direct:direct.checked,designText,mode:localMode()});
+  const hint = pendingBuildHint();
   if (hint) return say(hint);
   const id = epoch;
   sending = true;
@@ -677,6 +803,10 @@ prompt.onpaste=e=>{
 };
 composer.ondragover=e=>{ if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); e.stopPropagation(); } };
 composer.ondrop=e=>{ e.preventDefault(); e.stopPropagation(); document.body.classList.remove("dropping"); void attach(e.dataTransfer.files); };
+function pendingBuildHint(){
+  // 明确料号、位号和引脚的编辑只依赖嘉立创客户端。
+  return buildHint({sending,direct:direct.checked,designText,mode:localMode(),partEdit:!!(board && designText && partIntent(designText))});
+}
 function input() {
   prompt.style.height = "auto";
   prompt.style.height = prompt.scrollHeight + "px";
@@ -685,10 +815,11 @@ function input() {
   fine.disabled=$("addImage").disabled=sending || restoringChat;
   $("build").hidden = direct.checked || !designText;
   $("build").disabled = sending;
-  $("build").title = buildHint({sending,direct:direct.checked,designText,mode:localMode()}) || "按当前方案生成独立工程";
+  $("build").title = pendingBuildHint() || "按当前方案生成独立工程";
   $("stop").hidden = !sending || !controller;
   $("send").disabled = sending || restoringChat || (!prompt.value.trim() && !prompt.attachments?.length);
   for (const b of all(".board-cards button")) b.disabled=sending || restoringChat;
+  revisionControls();
 }
 prompt.oninput = () => {
   if (speech || $("speechHint").textContent) stopSpeech();
@@ -761,13 +892,16 @@ for (const f of visibleFields) {
       f.choices.map(c=>'<option value="'+escape(c.value)+'"'+(c.value===f.initial ? " selected" : "")+'>'+escape(c.label)+'</option>').join("")+'</select></label>');
   }
 }
+function boardSummary(size,layers) {
+  return [size && size.width+" × "+size.height+" mm",layers+" 层铜箔"].filter(Boolean).join(" · ");
+}
 function updateOrder() {
   const values = {...order,boardMm:{width:$("width").valueAsNumber,height:$("height").valueAsNumber}};
   for (const f of visibleFields) if (f.choices) values[f.key] = f.choices[$(f.key).selectedIndex].value;
   try { order = readOrder(values); }
   catch (error) { $("sizeHint").textContent = error.message; $("brief").textContent = "请核对尺寸"; return false; }
   info = orderInfo(order);
-  $("brief").textContent = info.summary;
+  $("brief").textContent = boardSummary(order.boardMm,order.layers);
   $("sizeHint").textContent = info.sizeWarnings.join(" ");
   draw(!board);
   return true;
@@ -793,7 +927,7 @@ function describe(s) {
     (functions.length ? "\n需要实现的功能有" + functions.join("、") + "。" : "") +
     (board ? "\n这只是需求规划，不会更改已打开的工程。" : "\n目前是需求规划，打开已有工程后就能查看实际布局。");
 }
-async function plan(text, id, images) {
+async function plan(text, id, images, presetIntent) {
   if (!updateOrder()) {
     $("advanced").open = true;
     throw new Error($("sizeHint").textContent);
@@ -801,7 +935,7 @@ async function plan(text, id, images) {
   const options = {order};
   const original = text;
   // 追加零件时沿用上一轮已接受的需求，仍由同一解析器核对整条需求。
-  if (wish && !wish.blocked && /^(?:请|帮我)?(?:再加|再来|加上|增加|还要|再装)/.test(text)) {
+  if (!labAction(text) && !(board && (partIntent(text) || parseLabEdit(text))) && wish && !wish.blocked && /^(?:请|帮我)?(?:再加|再来|加上|增加|还要|再装)/.test(text)) {
     const last = wish.spec;
     const keep = last.locks;
     options.lockHoles ||= keep.holes;
@@ -812,7 +946,7 @@ async function plan(text, id, images) {
   }
   controller = new AbortController();
   input();
-  const result = await stream("chat/stream",{...chatData(images),text,options,outputRoot},controller.signal);
+  const result = await stream("chat/stream",{...chatData(images),text,options,outputRoot,presetIntent,planOnly:!direct.checked},controller.signal);
   if (id !== epoch) return;
   if (result.projectDir) return openGenerated(result,original);
   if (result.mode==="calculator") return say(result.answer);
@@ -834,14 +968,19 @@ async function plan(text, id, images) {
   if (result.blocked) designText = "";
   if (!result.isProcessQuestion) {
     wish = result;
-    if (result.planned && !direct.checked) designText = text;
+    if (result.planned && !direct.checked) {
+      designText = result.presetPrompt || text;
+      planIntent = result.presetIntent || presetIntent;
+      planImages = images;
+    }
     else if (!specOnly || result.blocked) designText = "";
   }
   say(response,false,true,result);
   metrics();
 
 }
-async function send() {
+async function send(presetIntent) {
+  if(typeof presetIntent!=="string") presetIntent=undefined;
   const images=prompt.attachments;
   const text = prompt.value.trim() || (images?.length ? "请分析图片中的内容。" : ""), id = epoch;
   if (!text || sending || restoringChat) return;
@@ -868,11 +1007,12 @@ async function send() {
       return await check(text.includes("格式"));
     if (board && /多少(个)?(零件|元件|安装孔)/.test(text))
       return say("这块板上有 " + board.components.length + " 个零件、" + (board.holes?.length ?? 0) + " 个安装孔。");
-    if (direct.checked && isBuildWish(text) && !text.startsWith("生成这版：")) {
+    const labEdit=board && /^LAB_(GPIO|I2C|MULTI)$/.test(board.name) && parseLabEdit(text);
+    if (direct.checked && (isBuildWish(text) || labEdit || (board && partIntent(text))) && !text.startsWith("生成这版：")) {
       designText = "";
       return await build(text,id,true,images || []);
     }
-    await plan(text,id);
+    await plan(text,id,undefined,presetIntent);
   } catch (error) {
     if (id !== epoch) return;
     if (error.name==="AbortError") return say("已停止生成。");
@@ -989,20 +1129,23 @@ function resetProject(data,generated) {
   designText="";
   if (generated?.mode!=="draft") conversation=[];
   buildReport=generated;
-  planImages=undefined;
+  planImages=planIntent=undefined;
   $("reviewTab").hidden=!generated?.qualityReview;
   $("reviewPanel").replaceChildren();
   if (generated?.qualityReview) $("reviewPanel").append(reviewCard(generated.qualityReview));
   previewView="hero";
   $("build").hidden=true;
   board = data;
+  $("orderLabel").textContent=board ? "新设计参数" : "板子规格与工艺";
   wish = formatReport = formatError = undefined;
   checkReport = generated?.official;
   checkError = generated?.officialError;
   $("title").textContent = board?.name || "新设计";
   $("project").value = board?.projectDir || "";
   $("search").value = chosen = "";
-  simReport = simError = undefined;
+  simReport = generated?.postBuildChecks?.simulation;
+  simError = simReport?.error;
+  if (simError) simReport=undefined;
   viewer=createViewer(board);
   mode = "parts";
   $("boardInfo").hidden = !board;
@@ -1017,6 +1160,9 @@ function resetProject(data,generated) {
   renderTree();
   $("inventory").disabled=!board;
   $("download").disabled=!board || !!board.schematic;
+  $("manufacture").disabled=!board || board.readOnly || board.pcbCount!==1;
+  $("manufacturingFiles").replaceChildren();
+  $("manufacturingFiles").hidden=true;
   if (board) {
     $("source").textContent = (board.importLabel ? board.importLabel+" · " : "")+board.source + (board.pcbCount ? " · "+board.boardName+" · "+board.documentName : "")+
       " · "+(board.previewHint || previewNote());
@@ -1059,6 +1205,7 @@ async function switchChat(chatId) {
     }
     conversation = chat.messages.filter(m=>m.user || m.reply).slice(-8).map(m=>(m.user?"用户 ":"助手 ")+m.text);
     designText = chat.designText || "";
+    planIntent = chat.planIntent;
   }
   input();
   prompt.focus();
@@ -1139,13 +1286,13 @@ async function loadProject(projectDir, pcbUuid, schPageUuid, generated, restorin
     if (pcbUuid || schPageUuid) return;
     if (!generated) refreshRecent(data.projectDir);
     if (generated) {
-      if (generated.mode==="draft") return say(generated.answer+(generated.modified ? "" : "\n右侧已打开初版预览，需要补哪块外围或挪位置直接说。"),false,true,generated);
+      if (generated.mode==="draft") return say(generated.answer,false,true,generated);
       const {official,officialError,warningCount} = generated;
       const review = official ? checkSummary(official).brief : "未完成，"+officialError;
       return say("**"+data.name+"** · "+data.components.length+" 个器件 · "+data.kpi.netCount+" 个网络\n"+
         "\n- 已保存到 `"+generated.projectDir+"`"+
         "\n- 本地网表一致，ERC、DRC、焊盘检查通过，"+warningCount+" 条警告。请复核封装、极性和引脚。"+
-        "\n- 官方副本 "+review+"。详情见「技术详情」。",false,true,generated);
+        "\n- 官方副本 "+review+"。详情见「技术详情」。\n"+generated.checkLine,false,true,generated);
     }
     say((data.importLabel ? data.importLabel+" · " : "")+"已打开「" + data.name + "」，有 " + data.components.length + " 个零件。"+
       (data.pcbCount>1 ? "当前 "+data.boardName+" · "+data.documentName+"，可在工作台切换。" : "")+
@@ -1228,6 +1375,38 @@ all(".renderEda").forEach(button=>button.onclick=async ()=>{
     if (!bench.open) say(edaError+" 可在桌面版 PCB 工作台中打开嘉立创 EDA 查看真 3D。");
   } finally { rendering=false; done(); metrics(); }
 });
+$("manufacture").onclick = async () => {
+  if (!board || $("manufacture").disabled) return;
+  const current=board, panel=$("manufacturingFiles");
+  $("manufacture").disabled=true;
+  panel.replaceChildren();
+  panel.hidden=true;
+  const done=startWork("正在副本中复验 ERC、同步与 DRC，核对制造文件");
+  try {
+    const result=await api("project/manufacturing",{projectDir:current.projectDir,pcbUuid:current.uuid});
+    if(current!==board) return;
+    if(result.pcbUuid!==current.uuid) throw Error("导出版本与当前 PCB 不一致。");
+    panel.textContent=result.size.width+" × "+result.size.height+" mm · "+result.parts+" 个装配位号 · "+
+      result.drills+" 个钻孔 · DRC 0 类违规 · ERC "+result.ercWarnings+" 组警告。"+result.simulation+"。下单前请复核警告、孔槽和装配方向。";
+    panel.append(document.createElement("br"));
+    for(const [key,title,name] of [["gerber","Gerber 与钻孔","Gerber.zip"],["placement","贴片坐标","PickAndPlace.xlsx"],["bom","分组 BOM","BOM.xlsx"]]) {
+      const link=document.createElement("a");
+      link.textContent=title;
+      link.href="data:"+(key==="gerber"?"application/zip":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")+";base64,"+result[key];
+      link.download="CircuitGuard-"+current.uuid+"-"+name;
+      panel.append(link);
+    }
+  } catch(error) {
+    if(current===board) panel.textContent="未导出。"+error.message;
+  } finally {
+    done();
+    if(current===board) {
+      $("manufacture").disabled=false;
+      panel.hidden=false;
+      panel.scrollIntoView({block:"nearest"});
+    }
+  }
+};
 $("download").onclick = async () => {
   if (!board || $("download").disabled) return;
   bench.close();
@@ -1445,7 +1624,6 @@ function sampleMarkup() {
   const span=Math.max(w,h,free), unit=span/100, margin=unit*12;
   const x=w/2, y=h/2, depth=Math.min(order.thicknessMm*1.25,unit*5);
   const [light,dark,top,bottom,ink]=info.selected.solderMaskColor.palette;
-  const finish=order.surfaceFinish==="enig" ? "ENIG" : order.surfaceFinish==="osp" ? "OSP" : "HASL";
   const metal=info.selected.surfaceFinish.palette;
   const inset=Math.min(4,w/7,h/7), radius=Math.min(1.6,inset*.42);
   const rect=(color,dy=0)=>`<rect x="${dy*.3}" y="${dy}" width="${w}" height="${h}" rx="${inset*.36}" fill="${color}"/>`;
@@ -1471,8 +1649,7 @@ function sampleMarkup() {
       <circle cy=".35" r="${radius*.84}" fill="#617784"/></g>`).join("")}
     <g transform="translate(${x} ${y})" font-size="${plate}" fill="${ink}">
       <text y="${-plate*.22}" font-weight="650">${w} × ${h} mm</text>
-      <text y="${plate*.95}" font-size="${plate*.77}">${order.layers}L · ${order.thicknessMm} mm · ${finish}</text>
-      <text y="${plate*2}" font-size="${plate*.58}">${info.selected.viaProcess.label} · FR-4</text>
+      <text y="${plate*.95}" font-size="${plate*.77}">${order.layers} 层铜箔</text>
       ${order.silkscreenMode==="color" ? ["#18cef2","#fd6096","#ffdb39"].map((c,i)=>`<circle fill="${c}" cx="${(i-1)*plate*.75}" cy="${-plate*1.65}" r="${plate*.31}"/>`).join("") : ""}
     </g>
     <g color="${outside?"#ffc365":"#d0e6ed"}">
@@ -1493,10 +1670,11 @@ function emptyPreview(reset) {
   $("sampleThumb").innerHTML=markup.replace(/(id="|url\(#)(coat|metal|weave|shadow)(?=[")])/g,"$1mini-$2");
   $("sampleThumb").setAttribute("viewBox",[bounds.x,bounds.y,bounds.w,bounds.h].join(" "));
   $("previewTitle").textContent="预览";
+  const summary=boardSummary(order.boardMm,order.layers);
   $("boardName").textContent=$("caption").textContent=hero ? "3D 实物参考 · LaserTimer-555" :
-    showLimit ? "100×100 mm · 嘉立创免费打样参考" : info.summary;
-  $("selection").textContent=hero ? "示例板仅供实物参考，未生成新电路。" : "FR-4 工艺示意 · M3 安装孔仅供参考。100² 可切换免费打样参考框。";
-  $("processInfo").textContent=[info.summary,...info.notes].join(" ");
+    showLimit ? "100 × 100 mm 参考框" : summary;
+  $("selection").textContent=hero ? "示例板仅供实物参考，未生成新电路。" : "M3 安装孔仅供参考。";
+  $("processInfo").textContent=summary;
   all(".colorBadge").forEach(el=>el.hidden=hero || order.silkscreenMode!=="color");
 }
 function previewNote() {
@@ -1552,9 +1730,11 @@ function draw(reset = false) {
     return;
   }
   const missing=board.pads.filter(p=>p.componentId!==null && !Number.isFinite(p.x)).length;
-  $("caption").textContent=$("boardName").textContent+" · "+board.traces.length+" 段走线";
+  $("caption").textContent=board.estimatedBoardMm ?
+    "当前板 "+boardSummary(board.estimatedBoardMm,board.stackup.filter(l=>l.kind==="copper").length) :
+    $("boardName").textContent+" · "+board.traces.length+" 段走线";
   all(".colorBadge").forEach(el=>el.hidden = order.silkscreenMode!=="color");
-  $("processInfo").textContent = [board.estimatedBoardMm && board.estimatedBoardMm.width+" × "+board.estimatedBoardMm.height+" mm",board.stackup.filter(l=>l.kind==="copper").length+" 层铜箔",info.selected.solderMaskColor.label,info.selected.surfaceFinish.label].filter(Boolean).join(" · ");
+  $("processInfo").textContent = boardSummary(board.estimatedBoardMm,board.stackup.filter(l=>l.kind==="copper").length);
   const incomplete=!board.objectCounts.outlines || board.outlinePaths.some(p=>!p);
   const connected = selected && pads.filter(p=>p.componentId===selected.id && p.net).map(p=>p.net);
   $("selection").textContent = board.components.length+" 个器件 · "+board.traces.length+" 段走线 · "+graph.summary.netCount+" 个网络 · " +
@@ -1568,7 +1748,6 @@ function draw(reset = false) {
   if (edaView) {
     $("caption").textContent="嘉立创 EDA 真实渲染";
     $("selection").textContent="嘉立创 EDA 真实渲染 · 工程 3D 快照。可缩放和平移，切换图层或选中器件返回 2D。";
-    $("processInfo").textContent="快照使用原工程设置，工艺偏好仅影响 2D 预览。";
   } else if (edaError && !chosen && !viewer.net) {
     $("selection").textContent=edaError;
     if (desktop && !board.readOnly) {
@@ -1606,13 +1785,14 @@ function metrics() {
   renderControls();
   const checking = checks.busy("drc"), simulating = checks.busy("simulate");
   document.querySelector(".metrics").hidden = !board;
+  revisionControls();
   $("inventory").textContent = board ? board.components.length+" 器件 · 清单" : "";
   const summary = checkReport && checkSummary(checkReport);
   $("checkChip").textContent = checking ? "DRC 检查中" : checkError ? "DRC 未完成 · 重试" :
     summary ? summary.chip+" · 查看" : drcHint() || "检查 DRC";
   $("checkChip").title = checkError || summary?.text || (!drcAvailable() && cliInfo?.hint) || "在临时副本上运行 ERC、网表同步和 DRC";
   $("simChip").textContent = simulating ? "预检中" : simError ? "预检失败 · 重试" : simReport ? "预检 "+simReport.findings.length+" 提示 · 查看" : "仿真预检";
-  $("simChip").title = simError || "本地网表预检";
+  $("simChip").title = simError || simReport?.summary || "模拟仿真与网表预检";
   $("drc").disabled = !board || board.readOnly || checking || rendering || !drcAvailable();
   $("checkChip").disabled = !checkReport && $("drc").disabled;
   $("simChip").disabled = $("simulate").disabled = !board?.pcbCount || simulating;
@@ -1627,11 +1807,12 @@ function locate(ref) {
   return part ? "c:"+part.id : "";
 }
 function showFindings() {
-  $("engine").textContent = simReport.simulator.hint+" 仅检查网表，不代替 ERC 和 DRC。";
+  $("engine").textContent = "仿真用于排查风险，不能代替 ERC、DRC 和实物验证。";
   $("findings").innerHTML = simReport.findings.map(f=>`<article class="${escape(f.severity)}">
     <strong>${{error:"错误",warning:"提醒",info:"提示"}[f.severity]} · ${escape(f.title)}</strong>
     <p>${escape(f.detail)}</p><p>${escape(f.suggestion)}</p>
     ${f.refs.map(r=>locate(r) ? '<button data-pick="'+escape(locate(r))+'">'+escape(r)+'</button>' : "").join("")}</article>`).join("") || empty("本次网表预检未发现问题。");
+  $("findings").prepend(postBuildCard({simulation:simReport},true));
   show("preflight");
 }
 $("findings").onclick = e => {
@@ -1655,7 +1836,7 @@ function simulate(automatic=false) {
     stream("project/simulate-stream",data,signal), report=>{
     simReport = report;
     if (automatic) return;
-    say("网表预检发现 "+report.findings.length+" 条提示。"+report.simulator.hint);
+    say(report.engineLabel+" · "+report.summary+"。网表预检 "+report.findings.length+" 条提示。");
     showFindings();
   },error=>{
     simError = error.message;
@@ -1721,6 +1902,21 @@ function check(format,automatic=false) {
 $("drc").onclick = () => check(false);
 $("format").onclick = () => check(true);
 
+function revisionControls(){
+  const available=board?.pcbCount===1 && !board.schematic;
+  for(const b of all("[data-parts-edit],[data-compare]")){
+    b.disabled=!available || sending || restoringChat || b.hasAttribute("data-parts-edit") && !!board?.readOnly;
+  }
+}
+installRevisions({
+  api,current:()=>board,pick:desktop?()=>desktop.pickProjectDir(true):undefined,
+  insert:text=>{
+    if(bench.open)bench.close();
+    prompt.value=prompt.value.trim()?prompt.value.trim()+"；"+text:text;
+    prompt.dispatchEvent(new Event("input"));
+    prompt.focus();
+  }
+});
 updateOrder();
 resetProject();
 input();
